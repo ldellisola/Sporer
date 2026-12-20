@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { formatRecapPeriod, parseRecapPeriod, type RecapPeriod } from "../recap/period";
 import { addDays, isDate, isMonth, MAX_RANGE_DAYS, periodDays, today as todayInBrowser, weekStart } from "../time/dates";
 
-// The URL is the only view state, and there are only ten kinds of it, so this is all the router there is:
+// The URL is the only view state, and there are only eleven kinds of it, so this is all the router there is:
 //   /day/2026-10-22   /week/2026-10-19   /month/2026-10   /year/2026   /range/2026-10-19..2026-10-25   /place/42
-//   /places   /trips   /trip/2026-09-12   /settings
+//   /places   /trips   /trip/2026-09-12   /settings   /recap/2026 (and /recap/all, /recap/2026-06, /recap/2026-01-01..2026-03-31)
 // The server answers each of them with index.html (see Program.cs).
 
 export type Route =
@@ -19,7 +20,9 @@ export type Route =
   /** A trip, by its id: the date of its first away night, which is what the API names it by. */
   | { view: "trip"; id: string }
   /** The one page of the owner's settings, with no argument. */
-  | { view: "settings" };
+  | { view: "settings" }
+  /** What a period adds up to, the "Wrapped" of the timeline: a year, a month, a range of any length or all time. `/recap` alone is this year. */
+  | { view: "recap"; period: RecapPeriod };
 
 /** A route that covers a stretch of time: the day, the week, the month, the year and the range. A place, the places, the trips, a trip and the settings do not. */
 export type PeriodRoute = Extract<Route, { view: "day" | "week" | "month" | "year" | "range" }>;
@@ -55,6 +58,7 @@ export function parseRoute(pathname: string, today: string): Route | null {
     // The places, the list of trips and the settings are the views that have no argument.
     if (segments[1] === "places") return { view: "places" };
     if (segments[1] === "trips") return { view: "trips" };
+    if (segments[1] === "recap") return { view: "recap", period: { kind: "year", year: Number(today.slice(0, 4)) } };
     return segments[1] === "settings" ? { view: "settings" } : null;
   }
   if (segments.length !== 3) return null;
@@ -86,6 +90,10 @@ export function parseRoute(pathname: string, today: string): Route | null {
     }
     case "trip":
       return isDate(arg) ? { view: "trip", id: arg } : null;
+    case "recap": {
+      const period = parseRecapPeriod(arg);
+      return period === null ? null : { view: "recap", period };
+    }
     default:
       return null;
   }
@@ -119,6 +127,8 @@ export function formatRoute(route: Route): string {
       return `/trip/${route.id}`;
     case "settings":
       return "/settings";
+    case "recap":
+      return `/recap/${formatRecapPeriod(route.period)}`;
   }
 }
 

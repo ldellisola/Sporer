@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
-import { shownOf, useDay, useHeat, usePlace, usePlaces, useRange, useTrip, useTrips } from "../api/queries";
-import type { DayPointsResponse, DayResponse, PlaceResponse, PlacesResponse, RangeResponse, TripResponse, TripsResponse } from "../api/types";
+import { shownOf, useDay, useHeat, usePlace, usePlaces, useRange, useRecap, useTrip, useTrips } from "../api/queries";
+import type { DayPointsResponse, DayResponse, PlaceResponse, PlacesResponse, RangeResponse, RecapResponse, TripResponse, TripsResponse } from "../api/types";
 import {
   allPlacesGeoJson,
   dayGeoJson,
@@ -8,6 +8,7 @@ import {
   heatGeoJson,
   placeGeoJson,
   rangeGeoJson,
+  recapGeoJson,
   tripGeoJson,
   tripsGeoJson,
   type EditPointCollection,
@@ -15,7 +16,7 @@ import {
   type HeatCollection,
 } from "../map/layers";
 import type { MapData } from "../map/MapView";
-import { addDays, MAX_RANGE_DAYS, periodRange } from "../time/dates";
+import { addDays, MAX_RANGE_DAYS, periodDays, periodRange } from "../time/dates";
 import { useKeptData } from "../views/useKeptData";
 import { formatRoute, isPeriodRoute, type Route } from "./router";
 
@@ -162,6 +163,29 @@ function useTripsMap(route: Route): Drawn {
   return useDrawn(trips.data, active, drawTrips, () => true); // there is one list: what is kept is the list asked for
 }
 
+/** A recap: the cities of its nights away (else its places) as dots, all of which the map is brought to. */
+function drawRecap(recap: RecapResponse): Drawing {
+  const { routes, places } = recapGeoJson(recap);
+  return { data: { routes, places, view: "trips" }, features: places.features };
+}
+
+/**
+ * The map of a recap, and the dates of its heat: those of the period it covers (for all time, the timeline's), when they are few enough for the
+ * heat to be asked for (`MAX_RANGE_DAYS`). Nothing is asked for on a route that is not a recap.
+ */
+function useRecapMap(route: Route): { drawn: Drawn; period: Period | null } {
+  const period = route.view === "recap" ? route.period : null;
+  const recap = useRecap(period);
+  // A recap keeps no previous one while the next loads, so what the query has is the recap asked for, and what is kept may be an older one.
+  const shown = recap.data;
+  const drawn = useDrawn(shown, period !== null, drawRecap, (response) => response === shown);
+  const heat = useMemo(
+    () => (shown === undefined || periodDays({ view: "range", from: shown.from, to: shown.to }) > MAX_RANGE_DAYS ? null : { from: shown.from, to: shown.to }),
+    [shown],
+  );
+  return { drawn, period: heat };
+}
+
 /** A first and a last date, both counted: the dates that a heat is asked for. */
 interface Period {
   from: string;
@@ -225,7 +249,10 @@ interface ViewParts {
  * The one place that says, for each kind of view, which of the maps it is, and what it has of a heat. The hooks of all the views are called
  * for every route (each asks for nothing on a route that is not its own); this is what takes the route's.
  */
-function viewOf(route: Route, views: { day: Drawn; period: Drawn; place: Drawn; places: Drawn; trips: Drawn; trip: TripMap }): ViewParts {
+function viewOf(
+  route: Route,
+  views: { day: Drawn; period: Drawn; place: Drawn; places: Drawn; trips: Drawn; trip: TripMap; recap: { drawn: Drawn; period: Period | null } },
+): ViewParts {
   switch (route.view) {
     case "day":
       return { drawn: views.day, period: periodRange(route), offered: true }; // a day is a period of its one date
@@ -242,6 +269,8 @@ function viewOf(route: Route, views: { day: Drawn; period: Drawn; place: Drawn; 
       return { drawn: views.trips, period: null, offered: false };
     case "trip":
       return { drawn: views.trip.drawn, period: views.trip.period, offered: !views.trip.gone };
+    case "recap":
+      return { drawn: views.recap.drawn, period: views.recap.period, offered: views.recap.period !== null };
     case "settings":
       return { drawn: NOTHING, period: null, offered: false }; // only where there is no view behind it to keep (see `useMapRoute`)
   }
@@ -324,6 +353,7 @@ export function useViewMap(route: Route, heatOn: boolean, points?: DayPointsResp
     places: usePlacesMap(mapRoute),
     trips: useTripsMap(mapRoute),
     trip: useTripMap(mapRoute),
+    recap: useRecapMap(mapRoute),
   };
   const { drawn, period, offered } = viewOf(mapRoute, views);
   const { data: routes, features, ready } = drawn;

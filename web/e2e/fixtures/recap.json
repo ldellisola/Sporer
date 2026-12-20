@@ -1,0 +1,94 @@
+{
+  "from": "2026-01-01",
+  "to": "2026-12-31",
+  "state": "done",
+  "firstDate": "2025-11-02",
+  "lastDate": "2026-10-24",
+  "days": { "total": 297, "withData": 281 },
+  "nights": { "total": 297, "away": 8, "home": 285, "unknown": 4 },
+  "trips": {
+    "count": 3,
+    "longest": { "id": "2026-09-12", "name": "Lisbon & Sintra", "nights": 4, "nightsInRange": 4, "localStartDate": "2026-09-12", "localEndDate": "2026-09-16", "cities": 2 },
+    "list": [
+      { "id": "2026-08-01", "name": "Copenhagen", "nights": 2, "nightsInRange": 2, "localStartDate": "2026-08-01", "localEndDate": "2026-08-03", "cities": 1 },
+      { "id": "2026-09-12", "name": "Lisbon & Sintra", "nights": 4, "nightsInRange": 4, "localStartDate": "2026-09-12", "localEndDate": "2026-09-16", "cities": 2 },
+      { "id": "2026-10-22", "name": "New York", "nights": 2, "nightsInRange": 2, "localStartDate": "2026-10-22", "localEndDate": "2026-10-24", "cities": 1 }
+    ]
+  },
+  "distance": {
+    "totalMeters": 31250000,
+    "movingSeconds": 612000,
+    "moves": 1342,
+    "byMode": [
+      { "mode": "flight", "meters": 24800000, "seconds": 108000, "moves": 6 },
+      { "mode": "drive", "meters": 3900000, "seconds": 190000, "moves": 410 },
+      { "mode": "train", "meters": 1450000, "seconds": 60000, "moves": 80 },
+      { "mode": "walk", "meters": 760000, "seconds": 210000, "moves": 690 },
+      { "mode": "cycle", "meters": 340000, "seconds": 44000, "moves": 156 }
+    ]
+  },
+  "flights": { "count": 6, "meters": 24800000, "longest": { "date": "2026-10-22", "meters": 5870000, "from": "Oslo", "to": "New York" } },
+  "cities": {
+    "visited": 14,
+    "slept": 5,
+    "new": 6,
+    "top": [
+      { "name": "Lisbon", "country": "Portugal", "nights": 3, "lat": 38.72, "lon": -9.14 },
+      { "name": "New York", "country": "United States", "nights": 2, "lat": 40.73, "lon": -73.99 },
+      { "name": "Copenhagen", "country": "Denmark", "nights": 2, "lat": 55.68, "lon": 12.57 },
+      { "name": "Sintra", "country": "Portugal", "nights": 1, "lat": 38.8, "lon": -9.38 }
+    ]
+  },
+  "countries": {
+    "count": 4,
+    "new": 2,
+    "list": [
+      { "name": "Norway", "days": 270, "new": false },
+      { "name": "Portugal", "days": 5, "new": true },
+      { "name": "Denmark", "days": 3, "new": false },
+      { "name": "United States", "days": 3, "new": true }
+    ]
+  },
+  "places": {
+    "count": 212,
+    "new": 64,
+    "homeSeconds": 18000000,
+    "totalSeconds": 24000000,
+    "top": [
+      { "id": 2, "name": "Office", "city": "Oslo", "country": "Norway", "lat": 59.91, "lon": 10.74, "seconds": 1800000, "visits": 190 },
+      { "id": 3, "name": "Café Mocca", "city": "Oslo", "country": "Norway", "lat": 59.922, "lon": 10.76, "seconds": 90000, "visits": 60 }
+    ],
+    "mostVisited": { "id": 2, "name": "Office", "city": "Oslo", "country": "Norway", "lat": 59.91, "lon": 10.74, "seconds": 1800000, "visits": 190 }
+  },
+  "records": {
+    "biggestDay": { "date": "2026-10-22", "meters": 5900000 },
+    "mostWalked": { "date": "2026-09-13", "meters": 18400 },
+    "furthest": { "placeId": 40, "name": "Hotel Chelsea", "city": "New York", "country": "United States", "lat": 40.74, "lon": -73.99, "date": "2026-10-22", "meters": 5880000 },
+    "north": { "placeId": 7, "name": "Cabin", "city": "Lillehammer", "country": "Norway", "lat": 61.11, "lon": 10.46, "date": "2026-02-14", "meters": 0 },
+    "south": { "placeId": 31, "name": "Belém Tower", "city": "Lisbon", "country": "Portugal", "lat": 38.69, "lon": -9.21, "date": "2026-09-14", "meters": 0 },
+    "east": { "placeId": 22, "name": "Nyhavn", "city": "Copenhagen", "country": "Denmark", "lat": 55.68, "lon": 12.59, "date": "2026-08-02", "meters": 0 },
+    "west": { "placeId": 41, "name": "MoMA", "city": "New York", "country": "United States", "lat": 40.76, "lon": -73.98, "date": "2026-10-23", "meters": 0 }
+  },
+  "timeZones": ["Europe/Oslo", "Europe/Copenhagen", "Europe/Lisbon", "America/New_York"],
+  "weekdays": [
+    { "day": 1, "meters": 4000000, "seconds": 90000 },
+    { "day": 2, "meters": 3000000, "seconds": 80000 },
+    { "day": 3, "meters": 2500000, "seconds": 80000 },
+    { "day": 4, "meters": 9000000, "seconds": 90000 },
+    { "day": 5, "meters": 6000000, "seconds": 100000 },
+    { "day": 6, "meters": 4500000, "seconds": 90000 },
+    { "day": 7, "meters": 2250000, "seconds": 82000 }
+  ],
+  "months": [
+    { "month": "2026-01", "meters": 900000, "nightsAway": 0 },
+    { "month": "2026-02", "meters": 1100000, "nightsAway": 1 },
+    { "month": "2026-03", "meters": 800000, "nightsAway": 0 },
+    { "month": "2026-04", "meters": 950000, "nightsAway": 0 },
+    { "month": "2026-05", "meters": 1000000, "nightsAway": 0 },
+    { "month": "2026-06", "meters": 1200000, "nightsAway": 0 },
+    { "month": "2026-07", "meters": 900000, "nightsAway": 0 },
+    { "month": "2026-08", "meters": 2400000, "nightsAway": 2 },
+    { "month": "2026-09", "meters": 6900000, "nightsAway": 4 },
+    { "month": "2026-10", "meters": 15100000, "nightsAway": 2 }
+  ]
+}

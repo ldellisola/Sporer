@@ -1,6 +1,7 @@
 import { keepPreviousData, QueryClient, queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { addDays, MAX_RANGE_DAYS, step, periodDays, periodRange, today } from "../time/dates";
 import { isPeriodRoute, type Route } from "../app/router";
+import { formatRecapPeriod, recapDates, type RecapPeriod } from "../recap/period";
 import { ApiError, getJson, isNotFound } from "./client";
 import type {
   ConfigResponse,
@@ -15,6 +16,7 @@ import type {
   PlaceSearchResult,
   PointDetailResponse,
   RangeResponse,
+  RecapResponse,
   RemovedBatch,
   SettingsResponse,
   StatusResponse,
@@ -148,6 +150,25 @@ export function heatQueryOptions(from: string | null, to: string | null, keepPre
     queryFn: from === null || to === null ? skipToken : ({ signal }) => getJson<HeatResponse>(`/api/heat?from=${from}&to=${to}`, signal),
     staleTime: STALE_MS,
     placeholderData: keepPrevious ? keepPreviousData : undefined,
+  });
+}
+
+/**
+ * What a period adds up to, for the recap. Nothing is asked for while `period` is null (the view on show is not a recap). It is refreshed as a
+ * period is: every 30 seconds while pending, every minute while it holds today (all time always does), and never once it is over. No previous
+ * recap stays while another loads: the numbers of one year under the name of another would be wrong, not just old.
+ */
+export function recapQueryOptions(period: RecapPeriod | null) {
+  const dates = period === null ? null : recapDates(period);
+  return queryOptions({
+    queryKey: ["recap", period === null ? null : formatRecapPeriod(period)] as const,
+    queryFn:
+      period === null
+        ? skipToken
+        : ({ signal }) => getJson<RecapResponse>(dates === null ? "/api/recap?all=true" : `/api/recap?from=${dates.from}&to=${dates.to}`, signal),
+    staleTime: STALE_MS,
+    refetchInterval: (query) =>
+      period === null ? false : refreshInterval(dates?.from ?? "1970-01-01", dates?.to ?? "2099-12-31", query.state.data?.state),
   });
 }
 
@@ -308,6 +329,8 @@ export const useHeat = (from: string | null, to: string | null, enabled: boolean
   useQuery({ ...heatQueryOptions(from, to, keepPrevious), enabled });
 
 export const usePlace = (id: number | null) => useQuery(placeQueryOptions(id));
+
+export const useRecap = (period: RecapPeriod | null) => useQuery(recapQueryOptions(period));
 
 /** The places near the place `placeId`; nothing is asked for while it is null. */
 export const useCandidates = (placeId: number | null, q: string) => useQuery(candidatesQueryOptions(placeId, q));

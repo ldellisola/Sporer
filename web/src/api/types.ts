@@ -524,3 +524,110 @@ export interface ConfigResponse {
   mapStyleLight: string;
   mapStyleDark: string;
 }
+
+// ---- the recap (`GET /api/recap`) -------------------------------------------------------------------------------------------
+
+/** A trip as the recap lists it: `nights` are all of its nights, `nightsInRange` those in the period, `cities` the number it slept in. */
+export interface RecapTrip {
+  id: string;
+  name: string;
+  nights: number;
+  nightsInRange: number;
+  localStartDate: string;
+  localEndDate: string;
+  cities: number;
+}
+
+/** The distance, time and number of the moves of one mode; `mode` is null for moves whose mode was never told. */
+export interface RecapMode {
+  mode: Mode | null;
+  meters: number;
+  seconds: number;
+  moves: number;
+}
+
+/** A flight: the local date it took off on, its distance, and the city (else the country) it left from and arrived at, null when not known. */
+export interface RecapFlight {
+  date: string;
+  meters: number;
+  from: string | null;
+  to: string | null;
+}
+
+/** A city of the nights away, with its nights and where it is. */
+export interface RecapCity {
+  name: string;
+  country: string | null;
+  nights: number;
+  lat: number;
+  lon: number;
+}
+
+export interface RecapCountry {
+  name: string;
+  days: number;
+  new: boolean;
+}
+
+/** A place that is not home, with the time spent at it in the period and its number of stays. */
+export interface RecapPlace {
+  id: number;
+  name: string | null;
+  city: string | null;
+  country: string | null;
+  lat: number;
+  lon: number;
+  seconds: number;
+  visits: number;
+}
+
+/** A date and a distance: the biggest day of travel, or of walking. */
+export interface RecapDay {
+  date: string;
+  meters: number;
+}
+
+/** Where a stay was, and when; `meters` is its distance from home for the furthest, and 0 for the others. */
+export interface RecapSpot {
+  placeId: number | null;
+  name: string | null;
+  city: string | null;
+  country: string | null;
+  lat: number;
+  lon: number;
+  date: string;
+  meters: number;
+}
+
+/**
+ * What a period adds up to (`GET /api/recap`): `from` and `to` are the dates it covers (for all time, the timeline's first and last), and
+ * `firstDate` and `lastDate` those of the whole timeline, null when it is empty.
+ */
+export interface RecapResponse {
+  from: string;
+  to: string;
+  state: "done" | "pending";
+  firstDate: string | null;
+  lastDate: string | null;
+  days: { total: number; withData: number };
+  nights: { total: number; away: number; home: number; unknown: number };
+  trips: { count: number; longest: RecapTrip | null; list: RecapTrip[] };
+  distance: { totalMeters: number; movingSeconds: number; moves: number; byMode: RecapMode[] };
+  flights: { count: number; meters: number; longest: RecapFlight | null };
+  cities: { visited: number; slept: number; new: number; top: RecapCity[] };
+  countries: { count: number; new: number; list: RecapCountry[] };
+  places: { count: number; new: number; homeSeconds: number; totalSeconds: number; top: RecapPlace[]; mostVisited: RecapPlace | null };
+  records: {
+    biggestDay: RecapDay | null;
+    mostWalked: RecapDay | null;
+    furthest: RecapSpot | null;
+    north: RecapSpot | null;
+    south: RecapSpot | null;
+    east: RecapSpot | null;
+    west: RecapSpot | null;
+  };
+  timeZones: string[];
+  /** Monday (1) to Sunday (7), all seven. */
+  weekdays: { day: number; meters: number; seconds: number }[];
+  months: { month: string; meters: number; nightsAway: number }[];
+}

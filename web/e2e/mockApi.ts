@@ -5,6 +5,7 @@ import heat from "./fixtures/heat.json" with { type: "json" };
 import status from "./fixtures/status.json" with { type: "json" };
 import trip from "./fixtures/trip-2026-09-12.json" with { type: "json" };
 import trips from "./fixtures/trips.json" with { type: "json" };
+import recap from "./fixtures/recap.json" with { type: "json" };
 
 /**
  * What an API request is answered with: JSON, with 200 unless a status is given. A status of 400 or more is a deliberate
@@ -93,6 +94,8 @@ const defaults: Record<string, Override> = {
   status,
   heat,
   trips,
+  // Every recap is the fixture's year, whatever period is asked for.
+  recap,
   // No trip is deleted. An exact key beats the wildcard below, which would take "deleted" for the id of a trip.
   "trips/deleted": [],
   // What Settings lists besides: no home (detected or set), the distance that makes a trip as it is configured (50 km, and the owner has not changed it), and

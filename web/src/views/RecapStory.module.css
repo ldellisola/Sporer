@@ -1,0 +1,206 @@
+/*
+ * The recap as a story. On a phone it fills the screen; on a wide window it is a phone-shaped column in the middle, and the map round it,
+ * dimmed, moves to what each card is about. The tap zones lie under the card's words: the left third goes back, the rest goes on.
+ */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.story {
+  --tone: #5b21b6;
+  --tone-2: #a855f7;
+  --tone-ink: #ffffff;
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: hidden auto;
+  color: var(--tone-ink);
+  background:
+    radial-gradient(120% 80% at 100% 0%, color-mix(in srgb, var(--tone-2) 85%, transparent), transparent 60%),
+    var(--tone);
+  transition: background-color 400ms ease;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+
+.story:focus {
+  outline: none;
+}
+
+.story[data-tone="violet"] { --tone: #5b21b6; --tone-2: #a855f7; --tone-ink: #ffffff; }
+.story[data-tone="orange"] { --tone: #ea580c; --tone-2: #fbbf24; --tone-ink: #1c0a00; }
+.story[data-tone="green"] { --tone: #15803d; --tone-2: #4ade80; --tone-ink: #ffffff; }
+.story[data-tone="blue"] { --tone: #1d4ed8; --tone-2: #38bdf8; --tone-ink: #ffffff; }
+.story[data-tone="pink"] { --tone: #db2777; --tone-2: #f9a8d4; --tone-ink: #ffffff; }
+.story[data-tone="teal"] { --tone: #0f766e; --tone-2: #5eead4; --tone-ink: #ffffff; }
+.story[data-tone="yellow"] { --tone: #facc15; --tone-2: #fde68a; --tone-ink: #1c1400; }
+.story[data-tone="red"] { --tone: #b91c1c; --tone-2: #fb7185; --tone-ink: #ffffff; }
+
+@media (min-width: 700px) {
+  .story {
+    width: min(440px, 92vw);
+    height: min(820px, 92vh);
+    border-radius: 24px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+}
+
+.progress {
+  position: absolute;
+  top: calc(var(--safe-top) + 12px);
+  left: 14px;
+  right: 14px;
+  z-index: 3;
+  display: flex;
+  gap: 4px;
+}
+
+.segment {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--tone-ink) 30%, transparent);
+  overflow: hidden;
+}
+
+.filled {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--tone-ink);
+}
+
+.filled[data-state="done"],
+.filled[data-state="held"] {
+  width: 100%;
+}
+
+.filled[data-state="held"] {
+  opacity: 0.85;
+}
+
+.filled[data-state="running"] {
+  animation: fill linear forwards;
+}
+
+@keyframes fill {
+  from { width: 0; }
+  to { width: 100%; }
+}
+
+.controls {
+  position: absolute;
+  top: calc(var(--safe-top) + 24px);
+  left: 14px;
+  right: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.count {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.control {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.control:hover {
+  background: color-mix(in srgb, var(--tone-ink) 14%, transparent);
+}
+
+.control:focus-visible,
+.zone:focus-visible,
+.again:focus-visible {
+  outline: 2px solid var(--tone-ink);
+  outline-offset: -4px;
+}
+
+.zone {
+  position: absolute;
+  top: 70px;
+  bottom: 0;
+  z-index: 1;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.zone:disabled {
+  cursor: default;
+}
+
+.back {
+  left: 0;
+  width: 33%;
+}
+
+.forward {
+  right: 0;
+  width: 67%;
+}
+
+.slide {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  pointer-events: none; /* taps go to the zones under it, but for its own buttons */
+  animation: enter 450ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.slide button {
+  pointer-events: auto;
+}
+
+@keyframes enter {
+  from { opacity: 0; transform: translateY(18px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.again {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 24px);
+  z-index: 2;
+  transform: translateX(-50%);
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tone-ink);
+  color: var(--tone);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide {
+    animation: none;
+  }
+  .story {
+    transition: none;
+  }
+}

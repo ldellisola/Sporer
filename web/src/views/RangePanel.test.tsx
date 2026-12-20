@@ -527,9 +527,11 @@ describe("RangePanel names", () => {
     mount("2026-10-19", "2026-10-25");
     await screen.findByRole("list", { name: "Days" });
 
-    const buttons = screen.getAllByRole("button");
+    // The rows' buttons; the one after the lists, to the period's recap, says what it does in its text.
+    const buttons = screen.getAllByRole("button").filter((button) => button.closest("li") !== null);
 
     expect(buttons).toHaveLength(10); // 3 places and 7 days
+    expect(screen.getByRole("button", { name: "Recap this period ›" })).toBeInTheDocument();
     for (const button of buttons) {
       const [shown] = parts(button.closest("li")!); // what the row calls itself: the place, the day
       expect(button.getAttribute("aria-label")!.toLowerCase()).toContain(shown!.toLowerCase());

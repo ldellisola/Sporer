@@ -315,7 +315,17 @@ public sealed class TripStore(NpgsqlDataSource dataSource, NightStore nightStore
     /// A home period with the surviving place it is of (<paramref name="PlaceId"/>) and that place's position, both ends of the
     /// period included; a null end is open.
     /// </summary>
-    private sealed record HomeAt(DateOnly From, DateOnly? To, long PlaceId, GeoPoint Position);
+    internal sealed record HomeAt(DateOnly From, DateOnly? To, long PlaceId, GeoPoint Position);
+
+    /// <summary>
+    /// Every home period, resolved to its surviving place, in the order of precedence <see cref="HomeOn"/> takes them in: what the recap reads
+    /// the home of each date from, the same way the trips list and the day view do.
+    /// </summary>
+    internal async Task<IReadOnlyList<HomeAt>> ListHomesAsync(CancellationToken ct = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct);
+        return await LoadHomesAsync(connection, null, ct);
+    }
 
     /// <summary>
     /// Every home period, resolved to its surviving place, in order of precedence: the owner's (<c>user</c>) before a detected
@@ -351,7 +361,7 @@ public sealed class TripStore(NpgsqlDataSource dataSource, NightStore nightStore
     }
 
     /// <summary>The first of <paramref name="homes"/> (they are in order of precedence) that covers <paramref name="date"/>, or null.</summary>
-    private static HomeAt? HomeOn(DateOnly date, IReadOnlyList<HomeAt> homes)
+    internal static HomeAt? HomeOn(DateOnly date, IReadOnlyList<HomeAt> homes)
     {
         foreach (var home in homes)
             if (home.From <= date && (home.To is null || date <= home.To))

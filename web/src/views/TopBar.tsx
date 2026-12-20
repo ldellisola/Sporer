@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { isPeriodRoute, navigate, type PeriodRoute, type Route } from "../app/router";
 import { addDays, isDate, MAX_RANGE_DAYS, monthOf, periodDays, periodLabel, periodRange, step, today, weekStart } from "../time/dates";
+import { recapLabel } from "../recap/period";
 import styles from "./TopBar.module.css";
 import { TripRow } from "./TripRow";
 import { useArrowKeys, useSwipe } from "./useStepping";
@@ -180,6 +181,27 @@ function Suitcase() {
   );
 }
 
+/** The sparkle of the Recap button, drawn in place: it takes the colour of the button's text. */
+function Sparkle() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9Z" />
+      <path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7Z" />
+    </svg>
+  );
+}
+
 /** The pin of the Places button, drawn in place: it takes the colour of the button's text. */
 function Pin() {
   return (
@@ -284,6 +306,15 @@ export function TopBar({ route, lastDay = null }: { route: Route; lastDay?: stri
         <button
           type="button"
           className={styles.iconButton}
+          aria-label="Recap"
+          aria-pressed={route.view === "recap"}
+          onClick={() => navigate(route.view === "recap" ? route : { view: "recap", period: { kind: "year", year: Number(today().slice(0, 4)) } })}
+        >
+          <Sparkle />
+        </button>
+        <button
+          type="button"
+          className={styles.iconButton}
           aria-label="Settings"
           aria-pressed={route.view === "settings"}
           onClick={() => navigate({ view: "settings" })}
@@ -330,6 +361,11 @@ export function TopBar({ route, lastDay = null }: { route: Route; lastDay?: stri
       {route.view === "trips" && (
         <div className={styles.titleRow}>
           <h1 className={styles.label}>Trips</h1>
+        </div>
+      )}
+      {route.view === "recap" && (
+        <div className={styles.titleRow}>
+          <h1 className={styles.label}>Recap · {recapLabel(route.period)}</h1>
         </div>
       )}
       {route.view === "settings" && (

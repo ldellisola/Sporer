@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 import { useRange } from "../api/queries";
 import type { RangeDay, RangePlace, RangeResponse } from "../api/types";
 import { navigate } from "../app/router";
+import { recapPeriodOf } from "../recap/period";
 import { addDays, periodDays, shortDayLabel, today } from "../time/dates";
 import { formatCount, formatDistance, formatDuration } from "../time/format";
 import { Chip, Chips } from "./Chips";
@@ -226,6 +227,9 @@ export function RangePanel({ from, to }: RangePanelProps) {
       ) : (
         <Period range={shown} asked={shown.from === from && shown.to === to} loading={!range.isError} />
       )}
+      <button type="button" className={styles.recap} onClick={() => navigate({ view: "recap", period: recapPeriodOf(from, to) })}>
+        Recap this period ›
+      </button>
     </>
   );
 }

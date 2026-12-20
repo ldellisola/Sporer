@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import tripsFixture from "../../e2e/fixtures/trips.json";
 import type { TripResponse, TripsResponse } from "../api/types";
@@ -687,7 +687,9 @@ describe("TopBar", () => {
       const gear = screen.getByRole("button", { name: "Settings", pressed: false });
       expect(gear.querySelector("svg")).not.toBeNull(); // drawn in place, and hidden from the reader (the button has its name)
       expect(gear.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-      expect(screen.getByRole("button", { name: "Trips" }).nextElementSibling).toBe(gear); // right after Trips
+      // After Trips, with the Recap between the two.
+      expect(screen.getByRole("button", { name: "Trips" }).nextElementSibling).toBe(screen.getByRole("button", { name: "Recap" }));
+      expect(screen.getByRole("button", { name: "Recap" }).nextElementSibling).toBe(gear);
 
       press("Settings");
 
@@ -701,6 +703,27 @@ describe("TopBar", () => {
         expect(screen.getByRole("button", { name, pressed: false })).toBeInTheDocument();
       }
       expect(screen.queryByLabelText("From")).not.toBeInTheDocument();
+    });
+
+    test("TopBar_recap_button_opens_this_years_recap_and_is_pressed_there_with_the_period_as_its_title", () => {
+      vi.useFakeTimers({ now: new Date(2026, 11, 20, 12), toFake: ["Date"] });
+      open("/day/2026-10-22");
+      const recap = screen.getByRole("button", { name: "Recap", pressed: false });
+      expect(recap.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+
+      press("Recap");
+
+      expect(pathname()).toBe("/recap/2026");
+      expect(screen.getByRole("button", { name: "Recap", pressed: true })).toBeInTheDocument();
+      expect(label()).toBe("Recap · 2026");
+      expect(screen.queryByRole("button", { name: /^(Previous|Next)/ })).not.toBeInTheDocument();
+
+      // On a recap, the button stays on the period that is shown.
+      cleanup();
+      open("/recap/all");
+      expect(label()).toBe("Recap · All time");
+      press("Recap");
+      expect(pathname()).toBe("/recap/all");
     });
 
     test("TopBar_settings_button_is_not_pressed_on_any_other_view", () => {

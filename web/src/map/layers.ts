@@ -6,6 +6,7 @@ import type {
   Mode,
   PlaceRef,
   RangeResponse,
+  RecapResponse,
   RawPoint,
   TripResponse,
   TripsResponse,
@@ -306,6 +307,36 @@ export function tripsGeoJson(trips: TripsResponse): { routes: RouteCollection; p
   };
   const routes: RouteCollection = { type: "FeatureCollection", features: [] };
   return { routes, places: withSides(routes, places) };
+}
+
+/**
+ * The map of a recap: a dot for each city of its nights away, where it is, sized and named as the trips' are ("Lisbon · 4 nights"), the five
+ * with the most nights named. A period with no night away has its places instead, the most time first, each named, which a tap opens. No routes:
+ * a recap is numbers, and may cover years.
+ */
+export function recapGeoJson(recap: RecapResponse): { routes: RouteCollection; places: PlaceCollection } {
+  const routes: RouteCollection = { type: "FeatureCollection", features: [] };
+  const cities = recap.cities.top;
+  if (cities.length > 0) {
+    const max = cities.reduce((most, city) => Math.max(most, city.nights), 0);
+    const features = cities.map((city, index) =>
+      point(city.lon, city.lat, index < LABELLED_PLACES ? { id: 0, radius: dotRadius(city.nights, max), label: cityLabel(city.name, city.nights) } : { id: 0, radius: dotRadius(city.nights, max) }),
+    );
+    return { routes, places: withSides(routes, { type: "FeatureCollection", features }) };
+  }
+  const top = recap.places.top;
+  const max = top.reduce((most, place) => Math.max(most, place.seconds), 0);
+  const features = top.map((place, index) => {
+    const radius = dotRadius(place.seconds, max);
+    const name = place.name ?? place.city;
+    return point(place.lon, place.lat, index < LABELLED_PLACES && name !== null ? { id: place.id, radius, label: name } : { id: place.id, radius });
+  });
+  return { routes, places: withSides(routes, { type: "FeatureCollection", features }) };
+}
+
+/** A point of the map to bring it to, with nothing to say of itself: what a card of the recap shows where it is about. */
+export function focusPoint(lon: number, lat: number): Feature<Point, Record<string, never>> {
+  return point(lon, lat, {});
 }
 
 /**

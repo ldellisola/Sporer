@@ -13,6 +13,7 @@ import { Notice } from "../views/Notice";
 import { PlacePanel } from "../views/PlacePanel";
 import { PlacesPanel } from "../views/PlacesPanel";
 import { RangePanel } from "../views/RangePanel";
+import { RecapPanel } from "../views/RecapPanel";
 import { RemovedToast } from "../views/RemovedToast";
 import { SettingsPanel } from "../views/SettingsPanel";
 import { StatusBanner } from "../views/StatusBanner";
@@ -87,6 +88,7 @@ function Panel({
   if (route.view === "trips") return <TripsPanel />;
   if (route.view === "trip") return <TripPanel key={route.id} id={route.id} />;
   if (route.view === "settings") return <SettingsPanel />;
+  if (route.view === "recap") return <RecapPanel period={route.period} onFocus={onFocus} />;
   const { from, to } = periodRange(route);
   return <RangePanel from={from} to={to} />;
 }

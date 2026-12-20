@@ -59,3 +59,23 @@
   font-weight: 400;
   color: var(--ink-muted);
 }
+
+/* The way from a period to its recap: a pill in the recap's colours, at the end of the panel. */
+.recap {
+  display: block;
+  margin: 8px 0 4px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(120deg, #5b21b6, #db2777);
+  color: #ffffff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.recap:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

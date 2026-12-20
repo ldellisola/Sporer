@@ -1,0 +1,111 @@
+/* The recap's panel: the periods to pick from, the Play button and the cards. */
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.choice {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.choice[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.choice:focus-visible,
+.play:focus-visible,
+.show:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.more {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.more summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.field input {
+  font: inherit;
+  font-size: 14px;
+}
+
+.show {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #ffffff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.show:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.note {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--accent-ink);
+}
+
+.play {
+  display: block;
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 16px;
+  background: linear-gradient(120deg, #5b21b6, #db2777 55%, #ea580c);
+  color: #ffffff;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+}
+
+.play:active {
+  transform: scale(0.99);
+}
+
+.cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
