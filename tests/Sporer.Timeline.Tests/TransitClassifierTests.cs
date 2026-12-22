@@ -46,207 +46,304 @@ public class TransitClassifierTests
 
     private static TransitTile Bus(int lat, int lon) => new(TransitKind.Bus, lat, lon);
 
-    // ---- a drive that follows a railway ----------------------------------------------------------------------------
+    private static TransitTile Stops(GeoPoint at) => TransitTile.At(TransitKind.BusStop, at);
+
+    /// <summary>The mode of a move that is one leg.</summary>
+    private static TravelMode Mode(TransitResult result) => Assert.Single(result.Legs).Mode;
+
+    private static TravelMode[] Modes(TransitResult result) => [.. result.Legs.Select(l => l.Mode)];
+
+    /// <summary>A ride from Home straight east at <paramref name="kmh"/> with the phone's <paramref name="motion"/>, logged every 10 s.</summary>
+    private static MoveSegment RideEast(double meters, double kmh, string? motion = "driving", double? accuracy = null)
+    {
+        var builder = new TrackBuilder(Day, Spots.Home).WithAccuracy(accuracy);
+        if (motion is not null)
+            builder.WithMotion(motion);
+        return MoveOf(builder.Travel(East(meters), kmh, Every10s).Build());
+    }
+
+    /// <summary>A map with a bus stop at each end of a ride east of Home and a bus route beside the first <paramref name="routeMeters"/> of it.</summary>
+    private static TransitMap BusLine(double meters, double? routeMeters = null)
+        => new TransitMap().Stop(Spots.Home).Stop(East(meters)).Bus(BesideEast(routeMeters ?? meters));
+
+    // ---- legs ------------------------------------------------------------------------------------------------------
 
     [Fact]
-    public void A_drive_along_a_railway_is_a_train()
+    public void A_walk_is_one_leg_that_is_the_move_itself_and_asks_for_nothing()
+    {
+        var move = MoveOf(new TrackBuilder(Day, Spots.Home).WithMotion("walking").Travel(East(3_000), 5, Every10s).Build());
+        var map = new TransitMap();
+
+        var result = TransitClassifier.Classify(move, Defaults, map);
+
+        Assert.Equal(TravelMode.Walk, Mode(result));
+        Assert.Same(move, result.Legs[0].Segment);
+        Assert.Empty(result.Missing);
+        Assert.Empty(map.Asked);
+    }
+
+    [Fact]
+    public void A_walk_to_the_metro_the_ride_and_the_walk_from_it_are_three_legs()
+    {
+        // 400 m on foot, 6 km of metro above ground, 300 m on foot; the move starts a minute after its first point (the end of a stay).
+        var (station, arrival) = (East(400), North(East(400), 6_000));
+        var points = new TrackBuilder(Day, Spots.Home).WithMotion("walking")
+            .Travel(station, 5, Every10s)
+            .WithMotion("driving").Travel(arrival, 50, Every10s)
+            .WithMotion("walking").Travel(Geo.Offset(arrival, 0, 300), 5, Every10s)
+            .Build();
+        var move = new MoveSegment(Day.AddSeconds(5), points[^1].TimeUtc, points, false);
+        var map = new TransitMap().Rail(TransitMap.Along(station, arrival, eastMeters: 10));
+
+        var result = TransitClassifier.Classify(move, Defaults, map);
+
+        Assert.Equal([TravelMode.Walk, TravelMode.Train, TravelMode.Walk], Modes(result));
+        Assert.Empty(result.Missing);
+        var legs = result.Legs.Select(l => l.Segment).ToList();
+        Assert.Equal(move.StartUtc, legs[0].StartUtc);
+        Assert.Equal(move.EndUtc, legs[^1].EndUtc);
+        Assert.All(legs, l => Assert.False(l.IsFlight));
+        for (var k = 1; k < legs.Count; k++)
+        {
+            Assert.Equal(legs[k - 1].EndUtc, legs[k].StartUtc); // each starts where the one before it ends
+            Assert.Same(legs[k - 1].Points[^1], legs[k].Points[0]); // and they share the point between them
+        }
+        Assert.Equal(station, legs[1].Points[0].Position);
+        Assert.InRange(MoveGeometry.DistanceMeters(legs[1], TravelMode.Train), 5_990, 6_010);
+        Assert.Equal(points.Count, legs.Sum(l => l.Points.Count) - 2);
+    }
+
+    [Fact]
+    public void A_walk_with_a_metro_ride_underground_is_a_walk_a_train_and_a_walk()
+    {
+        // 200 m to a station, 3 km underground in 4 minutes (no fix), 200 m from the other station: the phone says walking throughout.
+        var (first, second) = (North(Spots.Home, 200), Geo.Offset(Spots.Home, 200, 3_000));
+        var move = MoveOf(new TrackBuilder(Day, Spots.Home).WithMotion("walking")
+            .Travel(first, 5, Every10s)
+            .Teleport(second, TimeSpan.FromMinutes(4))
+            .Travel(North(second, 200), 5, Every10s)
+            .Build());
+
+        var result = TransitClassifier.Classify(move, Defaults, new TransitMap().Rail(TransitMap.Along(first, second)));
+        var notCached = TransitClassifier.Classify(move, Defaults, new TransitMap().NotCached(TransitKind.Rail));
+
+        Assert.Equal([TravelMode.Walk, TravelMode.Train, TravelMode.Walk], Modes(result));
+        Assert.InRange(MoveGeometry.DistanceMeters(result.Legs[1].Segment, TravelMode.Train), 2_999, 3_001);
+
+        // Until the railways are known the hop is a ride on wheels, a bus for being short, and only railways are asked for.
+        Assert.Equal([TravelMode.Walk, TravelMode.Bus, TravelMode.Walk], Modes(notCached));
+        Assert.NotEmpty(notCached.Missing);
+        Assert.All(notCached.Missing, t => Assert.Equal(TransitKind.Rail, t.Kind));
+    }
+
+    // ---- trains ----------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_ride_along_a_railway_is_a_train_and_needs_no_bus_stops()
     {
         var map = new TransitMap().Rail(BesideEast(5_000));
 
         var result = TransitClassifier.Classify(DriveEast(5_000), Defaults, map);
 
-        Assert.Equal(TravelMode.Train, result.Mode);
-        Assert.Equal(TravelMode.Drive, result.BaseMode);
+        Assert.Equal(TravelMode.Train, Mode(result));
         Assert.Empty(result.Missing);
-        Assert.True(result.RailShare > 0.99, $"rail share {result.RailShare}");
-        Assert.Null(result.BusShare);
-        Assert.DoesNotContain(map.Asked, t => t.Kind == TransitKind.Bus); // a train needs no bus routes
+        Assert.All(map.Asked, t => Assert.Equal(TransitKind.Rail, t.Kind));
     }
 
-    [Theory] // the railway runs beside the first 7.9 or 8 km of a 10 km drive; a point up to 28 m past its end is still within 30 m
-    [InlineData(7_900, TravelMode.Bus, 0.79, 0.80)]
-    [InlineData(8_000, TravelMode.Train, 0.80, 0.81)]
-    public void A_drive_is_a_train_from_80_percent_of_its_path_on_a_railway(double railMeters, TravelMode expected, double shareFrom, double shareTo)
-    {
-        var map = new TransitMap().Rail(BesideEast(10_000).Take((int)(railMeters / 100) + 1).ToArray());
-
-        var result = TransitClassifier.Classify(DriveEast(10_000), Defaults, map);
-
-        Assert.InRange(result.RailShare!.Value, shareFrom, shareTo);
-        Assert.Equal(expected, result.Mode);
-    }
-
-    [Fact]
-    public void The_share_limit_is_inclusive_and_comes_from_the_options()
-    {
-        var map = new TransitMap().Rail(BesideEast(10_000).Take(81).ToArray());
-        var move = DriveEast(10_000);
-        var share = TransitClassifier.Classify(move, Defaults, map).RailShare!.Value;
-
-        Assert.Equal(TravelMode.Train, TransitClassifier.Classify(move, new DetectionOptions { TransitMinShare = share }, map).Mode);
-        Assert.Equal(TravelMode.Bus, TransitClassifier.Classify(move, new DetectionOptions { TransitMinShare = share + 1e-9 }, map).Mode);
-        Assert.Equal(TravelMode.Train, TransitClassifier.Classify(move, new DetectionOptions { TransitMinShare = 0.5 }, new TransitMap().Rail(BesideEast(10_000).Take(61).ToArray())).Mode);
-    }
-
-    [Fact]
-    public void A_train_ride_covers_at_least_1_km_of_railway()
-    {
-        // 1.15 km, with a railway beside its first 940 m: more than 80 % of it, but less than a kilometre.
-        var move = DriveEast(1_150);
-        var partly = new TransitMap().Rail(TransitMap.Along(Spots.Home, East(1_150), 10, stepMeters: 10).Take(95).ToArray());
-        var wholly = new TransitMap().Rail(TransitMap.Along(Spots.Home, East(1_150), 10, stepMeters: 10));
-
-        var short1 = TransitClassifier.Classify(move, Defaults, partly);
-        Assert.True(short1.RailShare >= 0.8, $"rail share {short1.RailShare}");
-        Assert.Equal(TravelMode.Bus, short1.Mode);
-        Assert.Equal(TravelMode.Train, TransitClassifier.Classify(move, Defaults, wholly).Mode);
-        Assert.Equal(TravelMode.Bus, TransitClassifier.Classify(move, new DetectionOptions { TrainMinDistanceKm = 1.2 }, wholly).Mode);
-    }
-
-    [Theory]
-    [InlineData(990, TravelMode.Bus)]
-    [InlineData(1_010, TravelMode.Train)]
-    public void A_drive_shorter_than_1_km_is_never_a_train_and_asks_for_no_railway(double meters, TravelMode expected)
-    {
-        var map = new TransitMap().Rail(BesideEast(meters));
-
-        var result = TransitClassifier.Classify(DriveEast(meters), Defaults, map);
-
-        Assert.Equal(expected, result.Mode);
-        if (expected == TravelMode.Bus)
-            Assert.Empty(map.Asked);
-    }
-
-    // ---- a car beside a railway, and what "near" means -------------------------------------------------------------
-
-    [Fact]
-    public void A_car_on_a_road_60_m_from_a_railway_stays_a_drive_or_a_bus()
-    {
-        var nearby = new TransitMap().Rail(BesideEast(25_000, north: 60));
-
-        var shortDrive = TransitClassifier.Classify(DriveEast(5_000), Defaults, nearby);
-        var longDrive = TransitClassifier.Classify(DriveEast(25_000), Defaults, nearby);
-
-        Assert.Equal(TravelMode.Bus, shortDrive.Mode); // shorter than 20 km: a bus by default
-        Assert.Equal(0, shortDrive.RailShare);
-        Assert.Equal(TravelMode.Drive, longDrive.Mode); // longer, and no bus route: a drive
-        Assert.Equal(0, longDrive.RailShare);
-        Assert.Equal(0, longDrive.BusShare);
-        Assert.Empty(longDrive.Missing);
-    }
-
-    [Theory] // near is max(30 m, min(accuracy, 75 m)), the accuracy being the worse of a hop's two points
-    [InlineData(60, null, TravelMode.Bus)] // no accuracy reported: 30 m
-    [InlineData(40, 10.0, TravelMode.Bus)] // a good accuracy never narrows it below 30 m
-    [InlineData(60, 65.0, TravelMode.Train)] // widened to 65 m
-    [InlineData(70, 90.0, TravelMode.Train)] // widened to 75 m...
-    [InlineData(80, 90.0, TravelMode.Bus)] // ...and no further
-    public void A_poor_accuracy_widens_near_up_to_75_m(double railNorth, double? accuracy, TravelMode expected)
+    [Theory] // the railway is 40 or 70 m north of the path; a point is near it within max(30 m, min(accuracy, 75 m))
+    [InlineData(40, null, TravelMode.Drive)]
+    [InlineData(40, 50.0, TravelMode.Train)]
+    [InlineData(70, 100.0, TravelMode.Train)]
+    [InlineData(80, 100.0, TravelMode.Drive)]
+    public void A_poor_accuracy_widens_near_a_railway_up_to_75_m(double railNorth, double? accuracy, TravelMode expected)
     {
         var map = new TransitMap().Rail(BesideEast(5_000, railNorth));
 
-        Assert.Equal(expected, TransitClassifier.Classify(DriveEast(5_000, accuracy: accuracy), Defaults, map).Mode);
+        Assert.Equal(expected, Mode(TransitClassifier.Classify(DriveEast(5_000, accuracy: accuracy), Defaults, map)));
     }
 
     [Fact]
-    public void The_worse_accuracy_of_a_hop_s_two_points_counts()
+    public void The_near_distance_and_the_shortest_train_come_from_the_options()
     {
-        var map = new TransitMap().Rail(BesideEast(5_000, north: 60));
-        var points = DriveEast(5_000).Points.Select((p, k) => p with { AccuracyMeters = k % 2 == 0 ? null : 65 }).ToList();
+        var map = new TransitMap().Rail(BesideEast(5_000, north: 40));
 
-        Assert.Equal(TravelMode.Train, TransitClassifier.Classify(MoveOf(points), Defaults, map).Mode);
+        Assert.Equal(TravelMode.Drive, Mode(TransitClassifier.Classify(DriveEast(5_000), Defaults, map)));
+        Assert.Equal(TravelMode.Train, Mode(TransitClassifier.Classify(DriveEast(5_000), new DetectionOptions { TransitNearMeters = 45 }, map)));
+        Assert.Equal(TravelMode.Drive, Mode(TransitClassifier.Classify(DriveEast(5_000), new DetectionOptions { TransitNearMeters = 45, TrainMinDistanceKm = 6 }, map)));
     }
 
-    [Fact]
-    public void The_near_distance_comes_from_the_options()
+    [Theory] // a move with less than TrainMinDistanceKm faster than a walk cannot hold a train: no railway is asked for
+    [InlineData(900, false)]
+    [InlineData(1_100, true)]
+    public void Railways_are_asked_for_from_1_km_travelled_faster_than_a_walk(double meters, bool asks)
     {
-        var map = new TransitMap().Rail(BesideEast(5_000, north: 45));
+        var map = new TransitMap();
 
-        Assert.Equal(TravelMode.Bus, TransitClassifier.Classify(DriveEast(5_000), Defaults, map).Mode);
-        Assert.Equal(TravelMode.Train, TransitClassifier.Classify(DriveEast(5_000), new DetectionOptions { TransitNearMeters = 50 }, map).Mode);
+        TransitClassifier.Classify(DriveEast(meters), Defaults, map);
+
+        Assert.Equal(asks, map.Asked.Any(t => t.Kind == TransitKind.Rail));
     }
 
-    // ---- buses -------------------------------------------------------------------------------------------------------
+    // ---- buses, cycles and drives ----------------------------------------------------------------------------------
 
     [Fact]
-    public void A_short_drive_that_is_not_a_train_is_a_bus()
+    public void A_ride_from_a_bus_stop_to_a_bus_stop_along_a_bus_route_is_a_bus()
     {
-        var result = TransitClassifier.Classify(DriveEast(5_000), Defaults, new TransitMap());
+        var map = BusLine(4_000);
 
-        Assert.Equal(TravelMode.Bus, result.Mode);
+        var result = TransitClassifier.Classify(DriveEast(4_000, kmh: 35), Defaults, map);
+
+        Assert.Equal(TravelMode.Bus, Mode(result));
         Assert.Empty(result.Missing);
-        Assert.Null(result.BusShare); // no bus route is needed for that
     }
 
-    [Theory]
+    [Theory] // the same ride with a stop at one end only, or at neither
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void A_ride_that_does_not_start_and_end_at_a_bus_stop_is_a_drive_however_short(bool stopAtStart, bool stopAtEnd)
+    {
+        var map = new TransitMap().Bus(BesideEast(4_000));
+        if (stopAtStart) map.Stop(Spots.Home);
+        if (stopAtEnd) map.Stop(East(4_000));
+
+        var result = TransitClassifier.Classify(DriveEast(4_000, kmh: 35), Defaults, map);
+
+        Assert.Equal(TravelMode.Drive, Mode(result));
+        Assert.Empty(result.Missing);
+        Assert.DoesNotContain(map.Asked, t => t.Kind == TransitKind.Bus); // no stops, no need for the routes
+    }
+
+    [Theory] // BusStopRouteShare: the route runs beside the first 55 % or 65 % of the ride
+    [InlineData(2_200, TravelMode.Drive)]
+    [InlineData(2_600, TravelMode.Bus)]
+    public void A_bus_follows_a_bus_route_for_at_least_60_percent_of_its_ride(double routeMeters, TravelMode expected)
+    {
+        Assert.Equal(expected, Mode(TransitClassifier.Classify(DriveEast(4_000, kmh: 35), Defaults, BusLine(4_000, routeMeters))));
+    }
+
+    [Theory] // the stop is 40, 60 or 80 m past the end of the ride; an end is at a stop within max(50 m, min(accuracy, 75 m))
+    [InlineData(40, null, TravelMode.Bus)]
+    [InlineData(60, null, TravelMode.Drive)]
+    [InlineData(60, 70.0, TravelMode.Bus)]
+    [InlineData(80, 100.0, TravelMode.Drive)]
+    public void An_end_is_at_a_bus_stop_within_50_m_widened_by_its_accuracy(double stopPast, double? accuracy, TravelMode expected)
+    {
+        var map = new TransitMap().Stop(Spots.Home).Stop(East(4_000 + stopPast)).Bus(BesideEast(4_000));
+
+        Assert.Equal(expected, Mode(TransitClassifier.Classify(DriveEast(4_000, kmh: 35, accuracy: accuracy), Defaults, map)));
+    }
+
+    [Theory] // nine tenths of the moving time below CycleMaxKmh (25): the phone's "driving" does not make a steady 20 km/h a drive
+    [InlineData("driving", 20, TravelMode.Cycle)]
+    [InlineData("driving", 30, TravelMode.Drive)]
+    [InlineData(null, 20, TravelMode.Cycle)]
+    [InlineData(null, 30, TravelMode.Drive)]
+    [InlineData("cycling", 35, TravelMode.Cycle)] // the phone says cycling: up to CyclingMotionMaxKmh (40)
+    [InlineData("cycling", 45, TravelMode.Drive)]
+    public void A_slow_ride_is_a_cycle(string? motion, double kmh, TravelMode expected)
+    {
+        Assert.Equal(expected, Mode(TransitClassifier.Classify(RideEast(3_000, kmh, motion), Defaults, new TransitMap())));
+    }
+
+    [Fact]
+    public void A_cycle_s_top_speed_comes_from_the_options()
+    {
+        Assert.Equal(TravelMode.Drive, Mode(TransitClassifier.Classify(RideEast(3_000, 20), new DetectionOptions { CycleMaxKmh = 15 }, new TransitMap())));
+    }
+
+    [Fact]
+    public void A_ride_that_is_fast_for_more_than_a_tenth_of_its_time_is_no_cycle()
+    {
+        // 20 km/h for 8 minutes and 50 km/h for 2: a fifth of the time is fast.
+        var mostlySlow = MoveOf(new TrackBuilder(Day, Spots.Home).WithMotion("driving")
+            .Travel(East(2_667), 20, Every10s).Travel(East(4_334), 50, Every10s).Build());
+        // 20 km/h for 9.5 minutes and 50 km/h for 30 s: a twentieth.
+        var nearlyAllSlow = MoveOf(new TrackBuilder(Day, Spots.Home).WithMotion("driving")
+            .Travel(East(3_167), 20, Every10s).Travel(East(3_584), 50, Every10s).Build());
+
+        Assert.Equal(TravelMode.Drive, Mode(TransitClassifier.Classify(mostlySlow, Defaults, new TransitMap())));
+        Assert.Equal(TravelMode.Cycle, Mode(TransitClassifier.Classify(nearlyAllSlow, Defaults, new TransitMap())));
+    }
+
+    [Fact]
+    public void A_slow_ride_from_stop_to_stop_on_a_bus_route_is_a_bus_not_a_cycle()
+    {
+        Assert.Equal(TravelMode.Bus, Mode(TransitClassifier.Classify(DriveEast(4_000, kmh: 20), Defaults, BusLine(4_000))));
+    }
+
+    [Fact]
+    public void A_bus_a_few_steps_and_a_metro_are_a_bus_a_walk_and_a_train()
+    {
+        var change = East(2_000);
+        var end = North(change, 4_000);
+        var move = MoveOf(new TrackBuilder(Day, Spots.Home).WithMotion("driving")
+            .Travel(change, 30, Every10s)
+            .WithMotion("walking").Travel(North(change, 25), 4.5, Every10s)
+            .WithMotion("driving").Travel(end, 50, Every10s)
+            .Build());
+        var map = new TransitMap().Stop(Spots.Home).Stop(change).Bus(TransitMap.Along(Spots.Home, change, northMeters: 10))
+            .Rail(TransitMap.Along(change, end, eastMeters: 10));
+
+        Assert.Equal([TravelMode.Bus, TravelMode.Walk, TravelMode.Train], Modes(TransitClassifier.Classify(move, Defaults, map)));
+    }
+
+    // ---- while the bus stops are not known -------------------------------------------------------------------------
+
+    [Theory] // BusMaxKm: a short ride is taken for a bus, a long one for a drive, until the stops at its ends are known
     [InlineData(19_900, TravelMode.Bus)]
     [InlineData(20_100, TravelMode.Drive)]
-    public void A_drive_of_20_km_or_more_is_a_bus_only_on_a_bus_route(double meters, TravelMode expected)
+    public void A_ride_whose_bus_stops_are_not_cached_is_a_bus_when_short_and_lists_the_stop_tiles_of_its_ends(double meters, TravelMode expected)
     {
-        var result = TransitClassifier.Classify(DriveEast(meters), Defaults, new TransitMap());
+        var map = new TransitMap().NotCached(TransitKind.BusStop);
 
-        Assert.Equal(expected, result.Mode);
-        Assert.Empty(result.Missing);
+        var result = TransitClassifier.Classify(DriveEast(meters), Defaults, map);
+
+        Assert.Equal(expected, Mode(result));
+        Assert.Equal(new[] { Stops(Spots.Home), Stops(East(meters)) }.Distinct(), result.Missing);
+        Assert.Equal(expected == TravelMode.Drive, map.Asked.Any(t => t.Kind == TransitKind.Bus)); // a long ride may still follow a bus route
+    }
+
+    [Theory] // TransitMinShare of a long ride near a bus route makes it a bus while its stops are not known
+    [InlineData(19_000, TravelMode.Drive)]
+    [InlineData(21_000, TravelMode.Bus)]
+    public void A_long_ride_whose_bus_stops_are_not_cached_is_a_bus_along_a_bus_route(double routeMeters, TravelMode expected)
+    {
+        var map = new TransitMap().NotCached(TransitKind.BusStop).Bus(BesideEast(routeMeters));
+
+        Assert.Equal(expected, Mode(TransitClassifier.Classify(DriveEast(25_000), Defaults, map)));
     }
 
     [Fact]
-    public void A_long_drive_along_a_bus_route_is_a_bus()
+    public void A_slow_ride_is_a_cycle_whether_or_not_the_bus_stops_are_known()
     {
-        var map = new TransitMap().Bus(BesideEast(30_000));
+        var result = TransitClassifier.Classify(RideEast(3_000, 20), Defaults, new TransitMap().NotCached(TransitKind.BusStop));
 
-        var result = TransitClassifier.Classify(DriveEast(30_000), Defaults, map);
-
-        Assert.Equal(TravelMode.Bus, result.Mode);
-        Assert.Equal(0, result.RailShare);
-        Assert.True(result.BusShare > 0.99, $"bus share {result.BusShare}");
+        Assert.Equal(TravelMode.Cycle, Mode(result));
+        Assert.NotEmpty(result.Missing); // once they are known it may turn out to be a bus
     }
 
     [Fact]
-    public void A_long_drive_partly_on_a_bus_route_stays_a_drive()
+    public void The_bus_thresholds_come_from_the_options()
     {
-        var map = new TransitMap().Bus(BesideEast(30_000).Take(151).ToArray()); // the first 15 km
+        var unknown = new TransitMap().NotCached(TransitKind.BusStop);
 
-        var result = TransitClassifier.Classify(DriveEast(30_000), Defaults, map);
-
-        Assert.Equal(TravelMode.Drive, result.Mode);
-        Assert.InRange(result.BusShare!.Value, 0.49, 0.52);
+        Assert.Equal(TravelMode.Bus, Mode(TransitClassifier.Classify(DriveEast(5_000), Defaults, unknown)));
+        Assert.Equal(TravelMode.Drive, Mode(TransitClassifier.Classify(DriveEast(5_000), new DetectionOptions { BusMaxKm = 4 }, unknown)));
     }
 
-    [Fact] // a 7 km hop with no fix between: on a railway a tunnel, which counts in full; a bus route has no tunnels
-    public void A_tunnel_counts_for_a_railway_but_not_for_a_bus_route()
-    {
-        var points = new TrackBuilder(Day, Spots.Home).WithMotion("driving")
-            .Travel(East(9_000), 60, Every10s)
-            .Teleport(East(16_000), TimeSpan.FromMinutes(7))
-            .Travel(East(25_000), 60, Every10s)
-            .Build();
-        GeoPoint[] line =
-        [
-            .. TransitMap.Along(Spots.Home, East(9_000), 10), North(East(9_000), 300), North(East(16_000), 300),
-            .. TransitMap.Along(East(16_000), East(25_000), 10),
-        ];
-
-        var asRailway = TransitClassifier.Classify(MoveOf(points), Defaults, new TransitMap().Rail(line));
-        var asBusRoute = TransitClassifier.Classify(MoveOf(points), Defaults, new TransitMap().Bus(line));
-
-        Assert.Equal(TravelMode.Train, asRailway.Mode);
-        Assert.True(asRailway.RailShare > 0.99, $"rail share {asRailway.RailShare}");
-        Assert.Equal(TravelMode.Drive, asBusRoute.Mode);
-        Assert.InRange(asBusRoute.BusShare!.Value, 0.70, 0.75);
-    }
-
-    // ---- tiles that are not cached -----------------------------------------------------------------------------------
+    // ---- tiles that are not cached ---------------------------------------------------------------------------------
 
     [Fact]
-    public void Rail_tiles_not_cached_leave_a_drive_to_the_bus_rules_and_are_listed()
+    public void Rail_tiles_not_cached_leave_a_ride_to_the_bus_rules_and_only_they_are_listed()
     {
-        var map = new TransitMap().Rail(BesideEast(5_000)).NotCached(TransitKind.Rail);
+        var map = BusLine(5_000).NotCached(TransitKind.Rail);
 
         var result = TransitClassifier.Classify(DriveEast(5_000), Defaults, map);
 
-        Assert.Equal(TravelMode.Bus, result.Mode);
-        Assert.Equal([Rail(599, 107), Rail(599, 108)], result.Missing); // 10.75 to 10.84 east, 2 km from the nearest tile edge north or south
-        Assert.Null(result.RailShare);
+        Assert.Equal(TravelMode.Bus, Mode(result)); // short, and not known to be a train
+        Assert.Equal([Rail(599, 107), Rail(599, 108)], result.Missing);
+        Assert.All(map.Asked, t => Assert.Equal(TransitKind.Rail, t.Kind)); // the stops and routes wait for the railways
     }
 
     [Fact]
@@ -256,68 +353,30 @@ public class TransitClassifierTests
 
         var result = TransitClassifier.Classify(DriveEast(5_000), Defaults, map);
 
-        Assert.Equal(TravelMode.Bus, result.Mode);
+        Assert.Equal(TravelMode.Bus, Mode(result));
         Assert.Equal([Rail(599, 108)], result.Missing);
     }
 
     [Fact]
-    public void A_cached_tile_with_no_lines_is_not_missing()
+    public void A_cached_tile_with_nothing_in_it_is_not_missing()
     {
-        var cache = new TransitLineCache([new(Rail(599, 107), TransitLines.Empty), new(Rail(599, 108), TransitLines.Empty)]);
+        var map = new TransitMap();
 
-        var result = TransitClassifier.Classify(DriveEast(5_000), Defaults, cache);
+        var result = TransitClassifier.Classify(DriveEast(25_000), Defaults, map);
 
-        Assert.Equal(TravelMode.Bus, result.Mode);
+        Assert.Equal(TravelMode.Drive, Mode(result));
         Assert.Empty(result.Missing);
-        Assert.Equal(0, result.RailShare);
     }
 
     [Fact]
-    public void A_long_drive_whose_rail_tiles_are_missing_stays_a_drive_and_asks_for_rail_tiles_only()
+    public void Bus_routes_are_asked_for_only_between_two_stops_and_each_missing_tile_is_listed_once()
     {
-        var map = new TransitMap().NotCached(TransitKind.Rail).NotCached(TransitKind.Bus);
+        var map = BusLine(4_000).NotCached(TransitKind.Bus);
 
-        var result = TransitClassifier.Classify(DriveEast(25_000), Defaults, map);
+        var result = TransitClassifier.Classify(DriveEast(4_000, kmh: 35), Defaults, map);
 
-        Assert.Equal(TravelMode.Drive, result.Mode);
-        // 10.75 to 11.1986 east: the end is 77 m from the edge of tile 112, which is within 150 m of it.
-        Assert.Equal([Rail(599, 107), Rail(599, 108), Rail(599, 109), Rail(599, 110), Rail(599, 111), Rail(599, 112)], result.Missing);
-    }
-
-    [Fact]
-    public void A_long_drive_whose_rail_tiles_are_missing_still_uses_bus_tiles_that_are_cached()
-    {
-        var map = new TransitMap().Bus(BesideEast(25_000)).NotCached(TransitKind.Rail);
-
-        var result = TransitClassifier.Classify(DriveEast(25_000), Defaults, map);
-
-        Assert.Equal(TravelMode.Bus, result.Mode);
-        Assert.All(result.Missing, t => Assert.Equal(TransitKind.Rail, t.Kind));
-        Assert.Equal(6, result.Missing.Count);
-    }
-
-    [Fact]
-    public void Bus_tiles_are_asked_for_once_the_railways_are_known_not_to_make_a_train()
-    {
-        var map = new TransitMap().NotCached(TransitKind.Bus);
-
-        var result = TransitClassifier.Classify(DriveEast(25_000), Defaults, map);
-
-        Assert.Equal(TravelMode.Drive, result.Mode);
-        Assert.Equal(0, result.RailShare);
-        Assert.Equal([Bus(599, 107), Bus(599, 108), Bus(599, 109), Bus(599, 110), Bus(599, 111), Bus(599, 112)], result.Missing);
-    }
-
-    [Fact]
-    public void A_short_drive_asks_for_no_bus_tiles()
-    {
-        var map = new TransitMap().NotCached(TransitKind.Bus);
-
-        var result = TransitClassifier.Classify(DriveEast(5_000), Defaults, map);
-
-        Assert.Equal(TravelMode.Bus, result.Mode);
-        Assert.Empty(result.Missing);
-        Assert.DoesNotContain(map.Asked, t => t.Kind == TransitKind.Bus);
+        Assert.Equal(TravelMode.Bus, Mode(result)); // from stop to stop, short, and the routes not known yet
+        Assert.Equal([Bus(599, 107), Bus(599, 108)], result.Missing);
     }
 
     [Theory] // a drive along a parallel 100 m or 200 m south of the edge between tile rows 599 and 600
@@ -338,7 +397,7 @@ public class TransitClassifierTests
     public void The_tiles_near_a_move_are_every_tile_classifying_it_could_ask_for()
     {
         var move = DriveEast(25_000);
-        var map = new TransitMap();
+        var map = BusLine(25_000);
 
         TransitClassifier.Classify(move, Defaults, map);
         var rail = TransitClassifier.TilesNear(move, TransitKind.Rail, Defaults);
@@ -346,7 +405,8 @@ public class TransitClassifierTests
 
         Assert.Equal([Rail(599, 107), Rail(599, 108), Rail(599, 109), Rail(599, 110), Rail(599, 111), Rail(599, 112)], rail);
         Assert.Equal(rail.Select(t => t with { Kind = TransitKind.Bus }), bus);
-        Assert.Equal(rail.Concat(bus), map.Asked); // a long drive that is no train asks for both kinds, each tile once
+        // The railways along it, the bus stops around its two ends, and (from stop to stop) the bus routes along it; each tile once.
+        Assert.Equal(rail.Concat([Stops(Spots.Home), Stops(East(25_000))]).Concat(bus), map.Asked);
     }
 
     // ---- a "flight" that is a fast train -----------------------------------------------------------------------------
@@ -371,15 +431,16 @@ public class TransitClassifierTests
         var result = TransitClassifier.Classify(move, Defaults, map);
 
         Assert.True(move.IsFlight);
-        Assert.Equal(TravelMode.Train, result.Mode);
-        Assert.Equal(TravelMode.Flight, result.BaseMode);
+        var mode = Mode(result);
+        Assert.Equal(TravelMode.Train, mode);
+        Assert.Same(move, result.Legs[0].Segment); // a flight is never cut into legs
         Assert.Empty(result.Missing);
 
         // Its line goes through its points and its distance adds up its hops (150 km), where a flight's is the arc (112 km).
-        Assert.Equal(move.Points.Select(p => p.Position), MoveGeometry.Line(move, result.Mode));
-        Assert.InRange(MoveGeometry.DistanceMeters(move, result.Mode), 149_900, 150_100);
+        Assert.Equal(move.Points.Select(p => p.Position), MoveGeometry.Line(move, mode));
+        Assert.InRange(MoveGeometry.DistanceMeters(move, mode), 149_900, 150_100);
         Assert.InRange(MoveGeometry.DistanceMeters(move, TravelMode.Flight), 111_000, 112_500);
-        var (detail, coarse) = MoveGeometry.Lines(move, result.Mode, Defaults);
+        var (detail, coarse) = MoveGeometry.Lines(move, mode, Defaults);
         Assert.Contains(detail, p => Geo.DistanceMeters(p, corner) < 1); // the turn is kept, which no arc would have
         Assert.Contains(coarse, p => Geo.DistanceMeters(p, corner) < 1);
     }
@@ -393,7 +454,7 @@ public class TransitClassifierTests
 
         var result = TransitClassifier.Classify(move, Defaults, map);
 
-        Assert.Equal(TravelMode.Flight, result.Mode);
+        Assert.Equal(TravelMode.Flight, Mode(result));
         Assert.Empty(result.Missing);
         Assert.Empty(map.Asked);
     }
@@ -407,7 +468,7 @@ public class TransitClassifierTests
 
         var result = TransitClassifier.Classify(FlightEast(120, 1_000, _ => kmh), Defaults, map);
 
-        Assert.Equal(expected, result.Mode);
+        Assert.Equal(expected, Mode(result));
         if (expected == TravelMode.Flight)
             Assert.Empty(map.Asked);
     }
@@ -421,7 +482,7 @@ public class TransitClassifierTests
 
         var result = TransitClassifier.Classify(FlightEast(100, 1_000, k => k < slowHops ? 300 : 400), Defaults, map);
 
-        Assert.Equal(expected, result.Mode);
+        Assert.Equal(expected, Mode(result));
     }
 
     [Theory] // 50 hops, 51 points: ground travel up to 102 km of path
@@ -433,7 +494,7 @@ public class TransitClassifierTests
 
         var result = TransitClassifier.Classify(FlightEast(50, hopMeters, _ => 300), Defaults, map);
 
-        Assert.Equal(expected, result.Mode);
+        Assert.Equal(expected, Mode(result));
         if (expected == TravelMode.Flight)
             Assert.Empty(map.Asked);
     }
@@ -446,153 +507,14 @@ public class TransitClassifierTests
         var noRailway = TransitClassifier.Classify(move, Defaults, new TransitMap());
         var notCached = TransitClassifier.Classify(move, Defaults, new TransitMap().NotCached(TransitKind.Rail));
 
-        Assert.Equal(TravelMode.Flight, noRailway.Mode);
-        Assert.Equal(0, noRailway.RailShare);
+        Assert.Equal(TravelMode.Flight, Mode(noRailway));
         Assert.Empty(noRailway.Missing);
-        Assert.Equal(TravelMode.Flight, notCached.Mode);
+        Assert.Equal(TravelMode.Flight, Mode(notCached));
         Assert.NotEmpty(notCached.Missing);
         Assert.All(notCached.Missing, t => Assert.Equal(TransitKind.Rail, t.Kind));
     }
 
-    // ---- a walk or a ride through a tunnel ---------------------------------------------------------------------------
-
-    /// <summary>
-    /// A walk of 200 m to a station, 3 km underground in 4 minutes (no fix), and a walk of 200 m from the other station; the
-    /// metro line runs from 20 m north of one station to 20 m north of the other by way of a bend 400 m north.
-    /// </summary>
-    private static (MoveSegment Move, TransitMap Map) Metro(string motion = "walking")
-    {
-        var (s1, s2) = (East(200), East(3_200));
-        var points = new TrackBuilder(Day, Spots.Home).WithMotion(motion)
-            .Travel(s1, 5, Every10s)
-            .Teleport(s2, TimeSpan.FromMinutes(4))
-            .Travel(East(3_400), 5, Every10s)
-            .Build();
-        var map = new TransitMap().Rail([North(s1, 20), North(s1, 400), North(s2, 400), North(s2, 20)]);
-        return (MoveOf(points), map);
-    }
-
-    [Theory]
-    [InlineData("walking", TravelMode.Walk)]
-    [InlineData("cycling", TravelMode.Cycle)]
-    public void A_walk_or_a_ride_with_a_metro_ride_underground_is_a_train(string motion, TravelMode baseMode)
-    {
-        var (move, map) = Metro(motion);
-
-        var result = TransitClassifier.Classify(move, Defaults, map);
-
-        Assert.Equal(TravelMode.Train, result.Mode);
-        Assert.Equal(baseMode, result.BaseMode);
-        Assert.Empty(result.Missing);
-        Assert.InRange(result.RailShare!.Value, 0.88, 0.92);
-    }
-
-    [Fact]
-    public void A_walk_whose_tunnel_tiles_are_missing_stays_a_walk_and_lists_them()
-    {
-        var (move, map) = Metro();
-
-        var result = TransitClassifier.Classify(move, Defaults, map.NotCached(TransitKind.Rail));
-
-        Assert.Equal(TravelMode.Walk, result.Mode);
-        Assert.Equal([Rail(599, 107), Rail(599, 108)], result.Missing);
-    }
-
-    [Fact]
-    public void A_walk_beside_a_railway_with_no_tunnel_is_a_walk_and_asks_for_nothing()
-    {
-        var map = new TransitMap().Rail(BesideEast(2_000));
-        var points = new TrackBuilder(Day, Spots.Home).WithMotion("walking").Travel(East(2_000), 5, Every10s).Build();
-
-        var result = TransitClassifier.Classify(MoveOf(points), Defaults, map);
-
-        Assert.Equal(TravelMode.Walk, result.Mode);
-        Assert.Empty(map.Asked);
-    }
-
-    /// <summary>
-    /// A walk of 100 m beside a railway to a station, a hop of <paramref name="tunnelMeters"/> in <paramref name="tunnelTime"/>
-    /// to the next, and (unless <paramref name="walkAfter"/> is false) a walk of 100 m beside it again. Between the stations the
-    /// railway bends 300 m north, so the straight line of the hop is nowhere near it; it comes back to
-    /// <paramref name="secondEndNorth"/> metres north of the second station.
-    /// </summary>
-    private static (MoveSegment Move, TransitMap Map) Tunnel(double tunnelMeters, TimeSpan tunnelTime, double secondEndNorth = 10, bool walkAfter = true)
-    {
-        var (s1, s2, end) = (East(100), East(100 + tunnelMeters), East(200 + tunnelMeters));
-        var builder = new TrackBuilder(Day, Spots.Home).WithMotion("walking").Travel(s1, 5, Every10s).Teleport(s2, tunnelTime);
-        if (walkAfter)
-            builder.Travel(end, 5, Every10s);
-        GeoPoint[] line = [North(Spots.Home, 10), North(s1, 10), North(s1, 300), North(s2, 300), North(s2, secondEndNorth)];
-        return (MoveOf(builder.Build()), new TransitMap().Rail(walkAfter ? [.. line, North(end, 10)] : line));
-    }
-
-    [Theory]
-    [InlineData(499, TravelMode.Walk)]
-    [InlineData(501, TravelMode.Train)]
-    public void A_tunnel_hop_is_at_least_500_m(double meters, TravelMode expected)
-    {
-        var (move, map) = Tunnel(meters, TimeSpan.FromMinutes(1));
-
-        var result = TransitClassifier.Classify(move, Defaults, map);
-
-        Assert.Equal(expected, result.Mode);
-        if (expected == TravelMode.Walk)
-            Assert.Empty(map.Asked); // no hop could be a tunnel: the railways cannot change anything
-        else
-            Assert.True(result.RailShare > 0.99, $"rail share {result.RailShare}"); // the hop counts in full, though nowhere near the bend
-    }
-
-    [Theory] // the move ends at the second station, which is 149 m or 151 m from the railway
-    [InlineData(149, TravelMode.Train)]
-    [InlineData(151, TravelMode.Walk)]
-    public void Both_ends_of_a_tunnel_hop_are_within_150_m_of_a_railway(double secondEndNorth, TravelMode expected)
-    {
-        var (move, map) = Tunnel(600, TimeSpan.FromMinutes(1), secondEndNorth, walkAfter: false);
-
-        var result = TransitClassifier.Classify(move, Defaults, map);
-
-        Assert.Equal(expected, result.Mode);
-        Assert.Empty(result.Missing);
-        if (expected == TravelMode.Walk)
-            Assert.True(result.RailShare < 0.3, $"rail share {result.RailShare}");
-    }
-
-    [Theory] // 600 m: in 140 s that is 15.4 km/h, in 150 s 14.4 km/h, slower than any train
-    [InlineData(140, TravelMode.Train)]
-    [InlineData(150, TravelMode.Walk)]
-    public void A_tunnel_hop_is_at_least_15_km_h(double seconds, TravelMode expected)
-    {
-        var (move, map) = Tunnel(600, TimeSpan.FromSeconds(seconds));
-
-        Assert.Equal(expected, TransitClassifier.Classify(move, Defaults, map).Mode);
-        Assert.Equal(expected == TravelMode.Walk, map.Asked.Count == 0);
-    }
-
-    [Theory]
-    [InlineData(160, TravelMode.Walk)]
-    [InlineData(140, TravelMode.Train)]
-    public void Tunnel_hops_must_make_half_of_the_path(double secondRailwayStopsShort, TravelMode expected)
-    {
-        // 100 m on foot beside a railway, a 1 km tunnel (A), then a 2 km hop (B) beside another railway that stops short of B's
-        // end. When it stops 160 m short, B is no tunnel: the 1 km of A is less than half of the 3.1 km path, though over 80 %
-        // of the path is near a railway.
-        var (s1, s2, end) = (East(100), East(1_100), East(3_100));
-        var points = new TrackBuilder(Day, Spots.Home).WithMotion("walking")
-            .Travel(s1, 5, Every10s)
-            .Teleport(s2, TimeSpan.FromMinutes(2))
-            .Teleport(end, TimeSpan.FromMinutes(4))
-            .Build();
-        var map = new TransitMap()
-            .Rail([North(Spots.Home, 10), North(s1, 10), North(s1, 300), North(s2, 300), North(s2, 10)])
-            .Rail([North(East(1_100 + secondRailwayStopsShort), 10), North(East(3_100 - secondRailwayStopsShort), 10)]);
-
-        var result = TransitClassifier.Classify(MoveOf(points), Defaults, map);
-
-        Assert.Equal(expected, result.Mode);
-        Assert.True(result.RailShare >= 0.8, $"rail share {result.RailShare}");
-    }
-
-    // ---- other modes, and the options --------------------------------------------------------------------------------
+    // ---- the options --------------------------------------------------------------------------------------------------
 
     [Fact]
     public void The_search_reaches_as_far_as_the_widest_rule()
@@ -604,13 +526,9 @@ public class TransitClassifierTests
     }
 
     [Fact]
-    public void The_bus_and_train_thresholds_come_from_the_options()
+    public void A_flight_s_top_speed_as_a_train_comes_from_the_options()
     {
-        var map = new TransitMap().Rail(BesideEast(5_000));
-
-        Assert.Equal(TravelMode.Bus, TransitClassifier.Classify(DriveEast(5_000), new DetectionOptions { TrainMinDistanceKm = 6 }, map).Mode);
-        Assert.Equal(TravelMode.Drive, TransitClassifier.Classify(DriveEast(5_000), new DetectionOptions { TrainMinDistanceKm = 6, BusMaxKm = 4 }, map).Mode);
-        Assert.Equal(TravelMode.Flight, TransitClassifier.Classify(FlightEast(120, 1_000, _ => 300), new DetectionOptions { TrainMaxKmh = 250 }, new TransitMap().Rail(BesideEast(120_000))).Mode);
+        Assert.Equal(TravelMode.Flight, Mode(TransitClassifier.Classify(FlightEast(120, 1_000, _ => 300), new DetectionOptions { TrainMaxKmh = 250 }, new TransitMap().Rail(BesideEast(120_000)))));
     }
 
     // ---- determinism ---------------------------------------------------------------------------------------------------
@@ -625,10 +543,10 @@ public class TransitClassifierTests
             BesideEast(25_000, north: -40).Skip(120).ToArray(),
             [North(East(3_000), 500), North(East(9_000), -500)],
         ];
-        var forwards = new TransitMap();
+        var forwards = new TransitMap().Stop(Spots.Home).Stop(East(25_000));
         foreach (var line in lines)
             forwards.Rail(line).Bus(line);
-        var backwards = new TransitMap();
+        var backwards = new TransitMap().Stop(East(25_000)).Stop(Spots.Home);
         foreach (var line in Enumerable.Reverse(lines))
             backwards.Bus([.. Enumerable.Reverse(line)]).Rail([.. Enumerable.Reverse(line)]);
 
@@ -636,12 +554,12 @@ public class TransitClassifierTests
         var again = TransitClassifier.Classify(move, Defaults, forwards);
         var reordered = TransitClassifier.Classify(move, Defaults, backwards);
 
+        Assert.True(first.Legs.Count > 1, "the railway beside part of the ride cuts it into legs");
         foreach (var other in new[] { again, reordered })
         {
-            Assert.Equal(first.Mode, other.Mode);
+            Assert.Equal(Modes(first), Modes(other));
+            Assert.Equal(first.Legs.Select(l => (l.Segment.StartUtc, l.Segment.EndUtc, l.Segment.Points.Count)), other.Legs.Select(l => (l.Segment.StartUtc, l.Segment.EndUtc, l.Segment.Points.Count)));
             Assert.Equal(first.Missing, other.Missing);
-            Assert.Equal(first.RailShare, other.RailShare);
-            Assert.Equal(first.BusShare, other.BusShare);
         }
     }
 
@@ -671,8 +589,8 @@ public class TransitClassifierTests
         var second = watch.Elapsed - first;
 
         Assert.Equal(19, tiles.Count);
-        Assert.Equal(TravelMode.Train, train.Mode);
-        Assert.Equal(TravelMode.Drive, drive.Mode); // 45 m from the nearest line all the way, and no bus route
+        Assert.Equal(TravelMode.Train, Mode(train));
+        Assert.Equal(TravelMode.Drive, Mode(drive)); // 45 m from the nearest line all the way, and no bus route
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"Built 19 tiles in {build.Elapsed.TotalMilliseconds:F1} ms; classified a train in {first.TotalMilliseconds:F1} ms (cold) and a drive beside it in {second.TotalMilliseconds:F1} ms.");
         Assert.True(first < TimeSpan.FromMilliseconds(500), $"the train took {first.TotalMilliseconds:F0} ms");

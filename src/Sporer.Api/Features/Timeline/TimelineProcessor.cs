@@ -47,10 +47,10 @@ public sealed class TimelineProcessor(
     TimeProvider time) : ITimelineProcessor
 {
     /// <summary>
-    /// How many times a rebuild loads cached tiles for its moves. Once is enough (see <see cref="ModesAsync"/>); the second is there should
-    /// the classifier ever ask for a tile with some cached that it did not ask for with none.
+    /// How many times a rebuild loads cached tiles for its moves. Three are enough (see <see cref="ModesAsync"/>): the railways, then the
+    /// bus stops, then the bus routes. The fourth is there should the classifier ever ask for more.
     /// </summary>
-    private const int MaxTileLoads = 2;
+    private const int MaxTileLoads = 4;
 
     /// <summary>
     /// Runs do not overlap: two concurrent rebuilds of the same range would both delete and then both insert, leaving
@@ -87,13 +87,11 @@ public sealed class TimelineProcessor(
                 .Where(s => s is StaySegment || s.EndUtc > s.StartUtc)
                 .ToList();
 
-            // Each move's mode (the owner's, or detected with the lines cached so far), and then the pieces of one train ride as one move.
-            // A ride joined from several pieces counts as the owner's when the mode of any train in it was; a move whose mode the owner
-            // set is never taken into a train ride for being short (see TrainMerger).
+            // Each move cut into its legs, each with its mode (the owner's, or detected with the lines cached so far), and then the pieces
+            // of one train ride as one move. A ride joined from several pieces counts as the owner's when the mode of any train in it was;
+            // a move whose mode the owner set is never taken into a train ride for being short (see TrainMerger).
             var modes = await ModesAsync(kept, ct);
-            var merged = TrainMerger.Merge(
-                [.. kept.Select(s => s is MoveSegment m ? new ModedSegment(s, modes.ModeOf(m), modes.IsEdited(m)) : new ModedSegment(s, null))],
-                options);
+            var merged = TrainMerger.Merge(modes.Segments, options);
 
             var matcher = new PlaceMatcher(await places.LoadMatchableAsync(ct), options.PlaceRadiusMeters);
             var stored = new List<StoredSegment>(merged.Count);
@@ -144,38 +142,40 @@ public sealed class TimelineProcessor(
     }
 
     /// <summary>
-    /// The mode of every move of <paramref name="kept"/>. A move that an edit of the owner covers more than half of has the edit's mode (see
-    /// <see cref="ModeEditStore.Find"/>), and needs no lines. The others are classified by <see cref="TransitClassifier"/> with the lines
-    /// cached in the database: first with none, which tells which tiles they could need, and then with those of them that are cached. A
-    /// tile that is cached can only keep a rule from asking for more, so that is all a move asks for; should the second pass ask for one the
-    /// first did not, it is loaded and the moves are classified again. The tiles that the final pass still found missing are
-    /// <see cref="MoveModes.Needed"/>, each with the time of the move that asked for it.
+    /// <paramref name="kept"/> with every move cut into its legs and each leg given its mode. The moves are classified by
+    /// <see cref="TransitClassifier"/> with the lines and stops cached in the database: first with none, which tells which tiles they could
+    /// need, and then again with those of them that are cached, until a pass asks for no tile that was not looked for yet (a cached tile
+    /// can make a rule ask for another kind: the bus stops once the railways are known, the bus routes once the stops are). A leg that an
+    /// edit of the owner covers more than half of has the edit's mode (see <see cref="ModeEditStore.Find"/>), so an edit made on a whole
+    /// move gives all its legs that mode. Legs of one move that end up next to each other with the same mode are one move again. The tiles
+    /// that the final pass still found missing are <see cref="MoveModes.Needed"/>, each with the time of the move that asked for it.
     /// </summary>
     private async Task<MoveModes> ModesAsync(IReadOnlyList<Segment> kept, CancellationToken ct)
     {
         var modes = new MoveModes();
         var moves = kept.OfType<MoveSegment>().ToList();
         if (moves.Count == 0)
-            return modes;
-
-        var edits = await modeEdits.FindOverlappingAsync(moves[0].StartUtc, moves[^1].EndUtc, ct);
-        var detect = new List<MoveSegment>(moves.Count);
-        foreach (var move in moves)
         {
-            if (ModeEditStore.Find(edits, move.StartUtc, move.EndUtc) is { } owned)
-                modes.Set(move, owned, edited: true);
-            else
-                detect.Add(move);
+            modes.Segments.AddRange(kept.Select(s => new ModedSegment(s, null)));
+            return modes;
+        }
+
+        // The stays a move leaves and reaches, when it does: a ride from a stay at a bus stop starts at the stop (see TransitClassifier).
+        var around = new List<(GeoPoint? From, GeoPoint? To)>(moves.Count);
+        for (var k = 0; k < kept.Count; k++)
+        {
+            if (kept[k] is MoveSegment)
+                around.Add((k > 0 && kept[k - 1] is StaySegment before ? before.Centre : null, k + 1 < kept.Count && kept[k + 1] is StaySegment after ? after.Centre : null));
         }
 
         var cache = new TransitLineCache();
         var looked = new HashSet<TransitTile>();
-        var results = new TransitResult[detect.Count];
+        var results = new TransitResult[moves.Count];
         for (var loads = 0; ; loads++)
         {
             var source = new AskingSource(cache);
-            for (var k = 0; k < detect.Count; k++)
-                results[k] = TransitClassifier.Classify(detect[k], options, source);
+            for (var k = 0; k < moves.Count; k++)
+                results[k] = TransitClassifier.Classify(moves[k], options, source, around[k].From, around[k].To);
 
             var unseen = source.NotCached.Where(t => !looked.Contains(t)).ToList();
             if (unseen.Count == 0 || loads == MaxTileLoads)
@@ -185,11 +185,34 @@ public sealed class TimelineProcessor(
                 cache.Set(tile, lines);
         }
 
-        for (var k = 0; k < detect.Count; k++)
+        var edits = await modeEdits.FindOverlappingAsync(moves[0].StartUtc, moves[^1].EndUtc, ct);
+        var next = 0;
+        foreach (var segment in kept)
         {
-            modes.Set(detect[k], results[k].Mode, edited: false);
-            foreach (var tile in results[k].Missing)
-                modes.Needed.Add(new NeededTile(tile, detect[k].StartUtc, detect[k].EndUtc));
+            if (segment is not MoveSegment move)
+            {
+                modes.Segments.Add(new ModedSegment(segment, null));
+                continue;
+            }
+
+            var result = results[next++];
+            var first = modes.Segments.Count;
+            foreach (var leg in result.Legs)
+            {
+                // A leg that takes no time carries nothing (the splitter leaves none, but a move can be handed over whole).
+                var piece = leg.Segment;
+                if (result.Legs.Count > 1 && piece.EndUtc <= piece.StartUtc)
+                    continue;
+
+                var owned = ModeEditStore.Find(edits, piece.StartUtc, piece.EndUtc);
+                var moded = new ModedSegment(piece, owned ?? leg.Mode, owned is not null);
+                if (modes.Segments.Count > first && modes.Segments[^1] is { Segment: MoveSegment before } last && last.Mode == moded.Mode)
+                    modes.Segments[^1] = new ModedSegment(TrainMerger.Join(before, piece), moded.Mode, last.Edited || moded.Edited);
+                else
+                    modes.Segments.Add(moded);
+            }
+            foreach (var tile in result.Missing)
+                modes.Needed.Add(new NeededTile(tile, move.StartUtc, move.EndUtc));
         }
         return modes;
     }
@@ -282,21 +305,13 @@ public sealed class TimelineProcessor(
     }
 
     /// <summary>
-    /// The modes of the moves of one rebuild (by the move itself, not by its value), whether each is the owner's, and the tiles the moves
-    /// needed and did not have.
+    /// The segments of one rebuild with their modes, the moves cut into their legs, and the tiles the moves needed and did not have.
     /// </summary>
     private sealed class MoveModes
     {
-        private readonly Dictionary<MoveSegment, (TravelMode Mode, bool Edited)> _byMove = new(ReferenceEqualityComparer.Instance);
+        public List<ModedSegment> Segments { get; } = [];
 
         public List<NeededTile> Needed { get; } = [];
-
-        public void Set(MoveSegment move, TravelMode mode, bool edited) => _byMove[move] = (mode, edited);
-
-        public TravelMode ModeOf(MoveSegment move) => _byMove[move].Mode;
-
-        /// <summary>Whether the owner set the mode of <paramref name="move"/>.</summary>
-        public bool IsEdited(MoveSegment move) => _byMove[move].Edited;
     }
 
     /// <summary>The cached lines of a rebuild, given to the classifier, noting each tile it asked for that is not among them.</summary>

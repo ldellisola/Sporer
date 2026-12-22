@@ -2,7 +2,7 @@ namespace Sporer.Timeline;
 
 /// <summary>
 /// Thresholds for point cleaning, stay/move segmentation, mode classification, place matching and the home and trip
-/// rules (spec section 6), and for the train and bus rules (transit spec section 7). Bound from configuration section
+/// rules (spec section 6), and for the legs of a move and the train and bus rules (transit spec section 7). Bound from configuration section
 /// <c>Detection</c>; the defaults are the specs'.
 /// </summary>
 public sealed record DetectionOptions
@@ -34,10 +34,10 @@ public sealed record DetectionOptions
     /// <summary>A run of fast hops must cover at least this distance to be a flight.</summary>
     public double FlightMinDistanceKm { get; init; } = 100;
 
-    /// <summary>Median speed below this is walking.</summary>
+    /// <summary>A hop no faster than this can be walked (see <see cref="LegSplitter"/>).</summary>
     public double WalkMaxKmh { get; init; } = 7;
 
-    /// <summary>Median speed below this (and at least <see cref="WalkMaxKmh"/>) is cycling; above it is driving.</summary>
+    /// <summary>A leg on wheels that moves slower than this nine tenths of the time is cycling; a faster one is driving.</summary>
     public double CycleMaxKmh { get; init; } = 25;
 
     /// <summary>A stay within this distance of a known place is matched to it.</summary>
@@ -90,12 +90,13 @@ public sealed record DetectionOptions
     public double TransitNearMeters { get; init; } = 30;
 
     /// <summary>
-    /// The share of a move's path (0 to 1) that must be on a railway for it to be a train, or on a bus route for it to be a bus.
+    /// The share of a path (0 to 1) that must be on a railway for a "flight" to be a train, and on a bus route for a long leg on wheels
+    /// to be a bus while the bus stops at its ends are not known.
     /// </summary>
     public double TransitMinShare { get; init; } = 0.8;
 
     /// <summary>
-    /// A train ride covers at least this much railway: a driven move with less on a railway is not a train. A shorter stretch between
+    /// A train ride covers at least this much railway: a shorter leg on a railway is not a train. A shorter stretch between
     /// two parts of a train ride (where a fast train slowed down for a moment) is part of that ride (see <see cref="TrainMerger"/>).
     /// </summary>
     public double TrainMinDistanceKm { get; init; } = 1;
@@ -115,6 +116,9 @@ public sealed record DetectionOptions
     /// </summary>
     public double TunnelEndMeters { get; init; } = 150;
 
-    /// <summary>A motorised move shorter than this that is not a train is a bus; a longer one is a bus only on a bus route.</summary>
+    /// <summary>
+    /// While the bus stops at its ends are not known, a leg on wheels shorter than this that is not a cycle is a bus; a longer one is a
+    /// bus only on a bus route. Once they are known, a bus is a leg from a stop to a stop along a bus route, whatever its length.
+    /// </summary>
     public double BusMaxKm { get; init; } = 20;
 }

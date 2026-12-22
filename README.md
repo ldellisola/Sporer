@@ -2,8 +2,8 @@
 
 Sporer is a (very) simple alternative to Google Timelines. It receives GPS points from the
 [Overland](https://overland.p3k.app/) iOS app, stores them in TimescaleDB, and turns them into a timeline of
-**stays** (matched to named places), **moves** (walk, cycle, drive, bus, train or flight; trains are told from cars by the OpenStreetMap
-railways they follow, and a drive is a bus when it is short or follows a bus route, see "Transit lines") and **gaps**, each with its IANA time zone and local date. The
+**stays** (matched to named places), **moves** (walk, cycle, drive, bus, train or flight; a journey is cut where the way of travelling
+changes, trains are told from cars by the OpenStreetMap railways they follow, and buses by the bus stops they go between, see "Transit lines") and **gaps**, each with its IANA time zone and local date. The
 raw points are the source of truth and are never modified or deleted; the timeline is derived from them and can be rebuilt at any time.
 What you correct by hand in the app (place names and merges, points you remove, the mode of a move, trips, homes and the trip distance,
 see "Editing") is kept apart from what is derived and survives every rebuild.
@@ -324,19 +324,31 @@ Results are cached in the database, so a place is looked up once.
 
 ### Transit lines (`Transit__*`)
 
-Speed alone cannot tell a train from a car, so moves are matched against the lines of OpenStreetMap. A drive that follows a railway for at
-least 80 % of its way (and at least 1 km of railway) is a **train**: every kind of rail is, the metro and trams included. A "flight" that
-is logged densely and slowly enough to be ground travel and follows a railway is a train too, drawn and measured along its points, and the
-pieces of one ride with nothing between them are one move, a stretch shorter than `Detection__TrainMinDistanceKm` where a fast train
-slowed down for a moment included (unless you set its mode). A walk or a ride is a train (the metro, underground) when long, fast hops
-between two points by a railway, as through a tunnel, make at least half of it and 80 % of it is by a railway. A drive that is not a
-train is a **bus** when it is shorter than 20 km, or when it follows a bus route; otherwise it stays a drive. Ferries are not told apart
-(a short one is a bus), and a drive on a road right beside a railway, or a bus on a street with tram tracks, is taken for a train. The
-thresholds are `Detection__*` settings (see "Detection thresholds"), and you can set any move's mode yourself
-(`PUT /api/moves/{id}/mode`).
+Speed alone cannot tell a train from a car, and a journey from door to door is seldom travelled one way, so every move between two
+stays is first **cut into legs** where the way of travelling changes: the walk to the station, the metro, and the walk from it are three
+moves in the timeline. Each step between two points is judged by what the phone said you were doing (walking, or in a vehicle), by its
+speed, and by whether it runs along a railway of OpenStreetMap; a single odd point does not cut a leg, and a "walk" of under two minutes
+in the middle of a ride (a stop, a jam) is part of the ride.
+
+- A leg along a railway is a **train**: every kind of rail is, the metro and trams included. It covers at least
+  `Detection__TrainMinDistanceKm`. A long step with no points between two points by a railway is a ride through a tunnel, the wait on
+  the platform included. A "flight" that is logged densely and slowly enough to be ground travel and follows a railway for 80 % of its
+  way is a train too, drawn and measured along its points, and the pieces of one ride with nothing between them are one move, a stretch
+  shorter than `Detection__TrainMinDistanceKm` where a fast train slowed down for a moment included (unless you set its mode).
+- A leg on wheels is a **bus** when it starts and ends at a bus stop (within 50 m) and at least 60 % of it follows a bus route.
+- Otherwise it is a **cycle** when it is slow (nine tenths of its moving time below `Detection__CycleMaxKmh`; the phone often says
+  "driving" on an electric scooter or a steady bicycle, so that alone does not make it a drive), and a **drive** when it is not. An
+  electric scooter is a cycle: there is no mode of its own for it.
+- Until the bus stops around a leg are fetched (or with `Transit__Enabled=false`), a leg on wheels that is not a cycle is a bus when it
+  is shorter than `Detection__BusMaxKm` or follows a bus route for 80 % of its way, as before.
+
+Ferries are not told apart, a car on a road right beside a railway for a long way, or a bus on a street with tram tracks, is taken for
+a train, and a car trip from one bus stop to another along a bus route is taken for a bus. The thresholds are `Detection__*` settings
+(see "Detection thresholds"), and you can set any move's mode yourself (`PUT /api/moves/{id}/mode`): a mode you set applies to the legs
+it covers more than half of, so one set on a whole journey before it was cut into legs still holds for all of it.
 
 The lines come from the public [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API), one tile of 0.1 by 0.1 degrees (about
-11 km by 6 km in Oslo) and one kind (railways, or bus routes) at a time. They are fetched in the background, only for the moves whose mode
+11 km by 6 km in Oslo) and one kind (railways, bus routes, or bus stops) at a time. They are fetched in the background, only for the moves whose mode
 they could change, the most recent travels first, and kept in the database (`transit_tile`) for good. Processing only ever reads what is
 kept: a move is a train only once its railways are there, and when tiles arrive the stretch of the moves that waited for them is rebuilt,
 so a drive can become a train some time after it was first shown. The tiles that arrive close together are rebuilt for together: at once
@@ -395,15 +407,15 @@ start (see "First start" below).
 | `Detection__GapMinDuration` | `00:30:00` | A pause in logging at least this long, outside a stay, is a gap. |
 | `Detection__FlightSpeedKmh` | `200` | A hop at least this fast may be part of a flight. |
 | `Detection__FlightMinDistanceKm` | `100` | A run of fast hops must cover at least this distance to be a flight. |
-| `Detection__WalkMaxKmh` | `7` | Median speed below this is walking. |
-| `Detection__CycleMaxKmh` | `25` | Median speed below this (and at least the walking limit) is cycling; above it is driving. |
+| `Detection__WalkMaxKmh` | `7` | A step slower than this can be walked. See "Transit lines" for how a move is cut into legs. |
+| `Detection__CycleMaxKmh` | `25` | A leg on wheels that moves slower than this nine tenths of the time is cycling; a faster one is driving. |
 | `Detection__TransitNearMeters` | `30` | A point this close to a railway or bus route is on it (widened to the point's reported accuracy, up to 75 m). See "Transit lines". |
-| `Detection__TransitMinShare` | `0.8` | The share of a move's path that must be on a railway (or bus route) for it to be a train (or bus). |
+| `Detection__TransitMinShare` | `0.8` | The share of a "flight" that must be on a railway for it to be a train, and of a long leg on wheels that must be on a bus route for it to be a bus while its bus stops are not known. |
 | `Detection__TrainMinDistanceKm` | `1` | A train ride covers at least this much railway. A shorter stretch between two parts of a train ride (a fast train that slowed down for a moment) is part of the ride. |
 | `Detection__TrainMaxKmh` | `350` | A "flight" whose hops are mostly slower than this, and that follows a railway, is a train. |
 | `Detection__TunnelMinMeters` | `500` | A hop at least this long between two points near a railway counts as a ride through a tunnel. |
 | `Detection__TunnelEndMeters` | `150` | How close to a railway both ends of a tunnel hop must be. |
-| `Detection__BusMaxKm` | `20` | A motorised move shorter than this that is not a train is a bus. |
+| `Detection__BusMaxKm` | `20` | While the bus stops around it are not known, a leg on wheels shorter than this that is not a cycle is a bus. |
 | `Detection__PlaceRadiusMeters` | `75` | A stay within this distance of a known place is matched to it. |
 | `Detection__DetailToleranceMeters` | `5` | Line simplification tolerance of the detailed track. |
 | `Detection__CoarseToleranceMeters` | `50` | Line simplification tolerance of the coarse track. |
@@ -479,6 +491,10 @@ that have arrived is rebuilt once that first rebuild has finished, and then at m
 times in all, not once per tile), so `pendingRanges` rises and falls while they come in, and `transit.tiles.waiting` in
 `/api/status` counts down. Set `Transit__UserAgent` (or `Nominatim__UserAgent`) before that start, or no tile is fetched (see "Transit lines").
 
+The first start of the version that cuts moves into legs is one as well: the whole timeline is rebuilt once, and journeys come apart
+into their walks and rides at once (the railways are already kept). The bus stops are a new kind of tile, fetched only around the two
+ends of each ride: until they arrive, short rides are buses as before, and they turn into drives or stay buses as the tiles come in.
+
 ## Owner's checklist: trips and home
 
 After the first backfill of your real history has finished (`backfill.percent` is 100 at `https://sporer.lud.ar/api/status`), open the app on
@@ -504,8 +520,9 @@ the phone, over the VPN, and check:
 - [ ] **The day lines of a trip read well**: open a trip and read each day's line (`Oslo → Lisbon`, its highlights, its distance and its
   flights). Say if a line reads wrong for a day you remember.
 - [ ] **Trains and buses.** Once `transit.tiles.waiting` at `/api/status` has come down to 0 (some hours after the first start of the release
-  that added them; `failed` should be 0 too), open days you remember. A train, T-bane or tram ride shows as Train (purple), and a short ride by
-  bus, or by car, as Bus (brown). A car trip on a road right beside a railway may be called a train, and a bus on streets with tram tracks too
+  that added them; `failed` should be 0 too), open days you remember. A journey shows as its legs: the walk to the stop, the ride, the walk
+  from it. A train, T-bane or tram ride shows as Train (purple), a ride from a bus stop to a bus stop as Bus (brown), a car as Drive and a
+  bicycle or an electric scooter as Cycle. A car trip on a road right beside a railway may be called a train, and a bus on streets with tram tracks too
   (see "Transit lines"): say how often you see that. Say also, with the date, if a train ride is still a drive or a bus: the railway may be
   missing from OpenStreetMap, or the ride logged too far from it. Either way, set the mode by hand (see the checklist of "Editing" below).
 - [ ] **Time the trips list and a trip on the phone**, opened from the home screen, over the VPN. On the synthetic history the cards and

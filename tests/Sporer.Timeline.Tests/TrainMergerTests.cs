@@ -105,7 +105,7 @@ public class TrainMergerTests
         var map = new TransitMap().Rail(TransitMap.Along(Spots.Home, a, 10)).Rail(TransitMap.Along(a, b, 10)).Rail(TransitMap.Along(b, c, 10));
         var segments = Segmenter.Split(PointCleaner.Clean(track, Defaults), Defaults);
 
-        var moded = segments.Select(s => new ModedSegment(s, s is MoveSegment m ? TransitClassifier.Classify(m, Defaults, map).Mode : null)).ToList();
+        var moded = segments.Select(s => new ModedSegment(s, s is MoveSegment m ? TransitClassifier.Classify(m, Defaults, map).Legs.Single().Mode : null)).ToList();
         var merged = TrainMerger.Merge(moded, Defaults);
 
         Assert.Equal([true, false, true], segments.OfType<MoveSegment>().Select(m => m.IsFlight));
@@ -214,12 +214,12 @@ public class TrainMergerTests
         var map = new TransitMap().Rail(TransitMap.Along(Spots.Home, a, 10)).Rail(TransitMap.Along(a, b, 10)).Rail(TransitMap.Along(b, c, 10));
         var segments = Segmenter.Split(PointCleaner.Clean(track, Defaults), Defaults);
 
-        var moded = segments.Select(s => new ModedSegment(s, s is MoveSegment m ? TransitClassifier.Classify(m, Defaults, map).Mode : null)).ToList();
+        var moded = segments.Select(s => new ModedSegment(s, s is MoveSegment m ? TransitClassifier.Classify(m, Defaults, map).Legs.Single().Mode : null)).ToList();
         var merged = TrainMerger.Merge(moded, Defaults);
 
-        // The segmenter's pieces: two flights and the slow stretch between them, which on its own is a bus.
+        // The segmenter's pieces: two flights and the slow stretch between them, which on its own is a drive (too short for a train, and at no bus stop).
         Assert.Equal([true, false, true], segments.OfType<MoveSegment>().Select(m => m.IsFlight));
-        Assert.Equal([TravelMode.Train, TravelMode.Bus, TravelMode.Train], moded.Where(s => s.Mode is not null).Select(s => s.Mode));
+        Assert.Equal([TravelMode.Train, TravelMode.Drive, TravelMode.Train], moded.Where(s => s.Mode is not null).Select(s => s.Mode));
         Assert.Equal(3, merged.Count); // stay, train, stay
         Assert.Equal(TravelMode.Train, merged[1].Mode);
         var ride = Assert.IsType<MoveSegment>(merged[1].Segment);

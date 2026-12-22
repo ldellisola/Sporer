@@ -82,11 +82,4 @@ public class MoveGeometryTests
         Assert.Empty(MoveGeometry.Line(none, TravelMode.Flight));
         Assert.Empty(MoveGeometry.Line(none, TravelMode.Train));
     }
-
-    [Fact] // the old entry point still goes by IsFlight
-    public void The_mode_classifier_s_distance_still_goes_by_the_segmenter_s_flag()
-    {
-        Assert.Equal(MoveGeometry.DistanceMeters(MoveThrough(true, Bend), TravelMode.Flight), ModeClassifier.DistanceMeters(MoveThrough(true, Bend)));
-        Assert.Equal(MoveGeometry.DistanceMeters(MoveThrough(false, Bend), TravelMode.Drive), ModeClassifier.DistanceMeters(MoveThrough(false, Bend)));
-    }
 }

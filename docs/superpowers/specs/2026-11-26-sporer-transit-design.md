@@ -6,6 +6,9 @@
   shown as drive in v1" and the train line of §11
 - **As built:** where the build differs from this design (the web's bus colour, batched rebuilds as tiles arrive, short dips inside a
   train ride, and smaller points), see `docs/superpowers/plans/2026-11-26-sporer-transit-rulings.md`
+- **Revised 2026-12-22 (owner: "do 1 to 4"):** a move is cut into legs where the way of travelling changes (§2.3), and a bus is told from a
+  car by the bus stops at its ends (§2, §3). §2, §2.2, §3, §7 and §8 are rewritten for that; the first design's rules 2 to 4 are gone.
+  The rules were set against the owner's own points of October to December 2026 (the days they corrected, and 9 December).
 
 Throughout, **(owner)** marks a decision the owner made; **(call)** marks a decision made on their behalf.
 
@@ -27,27 +30,32 @@ Ferries stay as they are (owner). The full list of modes becomes **walk, cycle, 
 
 ## 2. How a move gets its mode
 
-Segmenting (stays, moves, gaps, flights) does not change. Each move's mode is then decided in this order. The first rule that applies wins.
+Segmenting (stays, moves, gaps, flights) does not change. Each move that is not a flight is then **cut into legs** where the way of
+travelling changes (§2.3), and each leg is stored as a move of its own with its own mode. The first rule that applies wins.
 
-1. **The owner's choice.** If the owner set a mode on a move (§5), and that edit covers more than half of the move's time, the move has that mode.
-2. **Detected as before.** The existing classifier gives the *base* mode: flight, or else Overland's motion, or else the median speed
-   (`Detection__WalkMaxKmh`, `Detection__CycleMaxKmh`). The rules below only ever change a base mode.
-3. **Train: the move follows a railway.** Railway lines come from OpenStreetMap (§3). Only a move whose whole path has railway data
-   cached can become a train; until then it keeps the mode the next rules give it, and becomes a train later, when the data arrives.
-   - A *drive* move is a train when at least `TransitMinShare` (80 %) of its path is near a railway and at least `TrainMinDistanceKm` (1 km) is.
-   - A *flight* is a train when it looks like ground travel and follows a railway: at least one point per 2 km of its path, the 90th
-     percentile of its hop speeds at most `TrainMaxKmh` (350 km/h), and 80 % of its path near a railway. Its line is then the points it
-     went through and its distance their sum, not the great-circle arc (a high-speed train across Europe or Japan is no longer a flight).
-   - A *walk* or *cycle* move is a train only through a tunnel: the tunnel hops (below) make at least half of its path, and 80 % of the
-     whole path is near a railway. This is a metro ride underground with a short walk at each end, which the phone reports as walking.
-4. **Bus.** A *drive* move that is not a train:
-   - is a bus when it is shorter than `BusMaxKm` (20 km) **(owner)**;
-   - is a bus when it is longer and at least 80 % of its path is near a bus route (§3) **(owner: "try bus-route matching")**;
-   - stays *drive* otherwise.
-5. Otherwise the base mode stands.
+1. **The owner's choice.** If the owner set a mode (§5), and that edit covers more than half of a leg's time, the leg has that mode. An
+   edit made on a whole journey before it was cut into legs covers all its legs, so the journey keeps that mode as one move.
+2. **A leg on foot** is a *walk*.
+3. **A leg on a railway** is a *train*. Railway lines come from OpenStreetMap (§3). No leg is on a railway until the railways along the
+   whole move are cached; until then its rides are on wheels, and become trains later, when the data arrives.
+4. **A leg on wheels** is:
+   - a *bus* when it starts and ends within 50 m of a bus stop (§3; widened to the point's accuracy, up to 75 m) and at least 60 % of its
+     path is near a bus route **(call; replaces the owner's "shorter than 20 km" once the stops are known)**;
+   - else a *cycle* when it is slow: nine tenths of the time it moves it is below `CycleMaxKmh` (25 km/h), or below 40 km/h when the
+     phone says cycling more often than driving. The phone's "driving" alone does not make it a drive: it says driving on a steady
+     bicycle too, and on an electric scooter (the owner's ride of 9 December, capped at 20 km/h). A scooter is a *cycle*: it has no
+     mode of its own **(call)**;
+   - else a *drive*.
+   - While the bus stops around its ends are not cached (or are never fetched, `Transit__Enabled=false`), a leg that is not a cycle is
+     a bus when it is shorter than `BusMaxKm` (20 km) **(owner)**, or longer and at least `TransitMinShare` (80 %) of it is near a bus
+     route **(owner)**, and a drive otherwise.
+5. **A flight** is never cut. It is a train when it looks like ground travel and follows a railway: at least one point per 2 km of its
+   path, the 90th percentile of its hop speeds at most `TrainMaxKmh` (350 km/h), and 80 % of its path near a railway. Its line is then
+   the points it went through and its distance their sum, not the great-circle arc.
 
 Adjacent moves that both end up as *train*, with nothing between them, are merged into one move **(call)**: a fast train is split by the
-flight rule wherever it slows down, and the pieces are one ride.
+flight rule wherever it slows down, and the pieces are one ride. Legs of one move that end up next to each other with the same mode
+(after the owner's choices) are one move too.
 
 ### 2.1 What "near" means
 
@@ -56,19 +64,52 @@ flight rule wherever it slows down, and the pieces are one ride.
   `TransitNearMeters` is 30 m and `accuracy` is the worse reported accuracy of the hop's two points (none reported counts as 0).
 - A hop's matched length is its length times the share of its samples that are near. A **tunnel hop** is a hop of at least
   `TunnelMinMeters` (500 m) whose two ends are both within `TunnelEndMeters` (150 m) of a railway and whose implied speed is between
-  15 and 350 km/h: all of it counts as near a railway, wherever its straight line runs.
+  5 and 350 km/h: all of it counts as near a railway, wherever its straight line runs. The low end is low because the hop holds the wait
+  on the platform and a change of trains (the owner's ride into the centre on 9 December averaged 14.6 km/h, and was missed at 15).
 - The share is the matched length over the path's length. Hops of no length are left out.
 - Bus routes use the same rule without tunnels.
+- For cutting a move into legs (§2.3), a hop is **on a railway** when it is a tunnel hop or at least half of its samples are near one.
 
 ### 2.2 What is known not to work (call)
 
-- **A car on a road beside a railway**, closer than about 30 m for most of the way, is called a train. A **bus on a street with tram
-  tracks** for most of its ride is called a train too. The owner corrects these by hand (§5).
-- **A ride split by a stop of 5 minutes or more** (a long wait in a station) is two moves, as today.
-- **A move that is walk, then train, then walk** with no stop between is one move with one mode. It is a train when the rail part is
-  at least 80 % of it. Splitting moves where the mode changes is left for later.
-- **Speed-only history** (before Overland sent motion) calls slow trams and buses *cycle*. They stay *cycle* (the owner cycles too).
-- **A ferry** shorter than 20 km has a base mode of *drive* when Overland says automotive or the speed is above 25 km/h, so it becomes a *bus*.
+- **A car on a road beside a railway**, closer than about 30 m for some ten minutes or more, is called a train for that stretch. A **bus
+  on a street with tram tracks** for most of its ride is called a train too. The owner corrects these by hand (§5).
+- **A car trip from one bus stop to another** along a bus route is called a bus, and a bus whose first or last fix is more than 50 m
+  from its stop is called a drive.
+- **A ride split by a stop of 5 minutes or more** (a long wait in a station) is two moves, as before.
+- **A change between two rides of the same kind** with less than two minutes on foot (across a platform) is one ride.
+- **A slow car** (nine tenths of its moving time below 25 km/h: a jam, a car park) is called a cycle.
+- **A walk underground** with no fix for 500 m or more, between two points by a railway, can be called a train when it is next to a ride
+  on one.
+- **A ferry** is on wheels: a drive, or a cycle when it is slow.
+
+### 2.3 Cutting a move into legs (call)
+
+Every hop between two cleaned points of a move is one of three kinds: **on foot**, **on wheels** (a bicycle, a car, a bus) or **on a
+railway**. Each kind has a cost for the hop, from what is known about it:
+
+- **The phone's motion** at the end of the hop (Overland): walking or running speaks for on foot, driving or cycling for a vehicle.
+  Speaking against a kind costs it 1.5. "Stationary", or nothing, says nothing.
+- **The speed** of the hop, weighed by how long it took (in units of 10 s, at most 8): on foot is free up to `WalkMaxKmh` (7 km/h),
+  costs 1 up to 12 km/h and 4 above; a vehicle costs 0.5 at a walking pace, 0.2 up to 12 km/h and nothing above. Standing (below
+  1.5 km/h) is free on foot and all but free in a vehicle.
+- **The railways** (§2.1): a hop off them costs the railway 0.75 (weighed by at most 3, so one stray fix does not end a ride); a hop on
+  them faster than 12 km/h costs the road 0.25, and a tunnel hop costs the road 1.
+- **Changing kind** between two hops costs 2 between on foot and a vehicle, and 8 from one kind of vehicle straight to the other.
+
+The kinds of all the hops that cost least in all are found (the Viterbi algorithm), and each run of one kind is a leg. Then the legs that
+are too short to be real are given back: a railway leg shorter than `TrainMinDistanceKm` is on wheels, a leg on foot of less than two
+minutes between two rides of the same kind is part of the ride, a leg on foot at either end of the move that is shorter than
+`StayRadiusMeters` (100 m: the steps out of a place or into one) is part of the ride next to it, and a leg on wheels of less than 150 m is
+on foot. Two legs meet at a
+point, which is the last of one and the first of the next; the first starts when the move starts and the last ends when it ends.
+
+With no motion (the history before Overland sent it) the speed and the railways decide alone. The costs are fixed numbers, not
+settings: they were set by hand against the owner's points, and a wrong one is a code change.
+
+**Not done: a trained model.** The owner asked for a light model (a tree over each leg's speeds, stops and distances to the lines). The
+legs and their measures are what it would read, but there is nothing to train it on yet: the owner has corrected 30 moves (13 trains,
+7 drives, 5 flights, 5 walks, no bus and no cycle). The rules above are the hand-set version of it; see §8.
 
 ## 3. Where the railway and bus lines come from (call)
 
@@ -77,7 +118,9 @@ follows the owner's rule for place names: "Public OpenStreetMap services are fin
 
 - **Tiles.** The world is cut into tiles of 0.1° by 0.1° (about 11 km by 6 km in Oslo). A tile is fetched once per kind and kept for good.
   Railways change slowly; an owner who wants fresh lines deletes the cached tiles (README).
-- **Two kinds of tile.**
+- **Three kinds of tile.**
+  - `busstop`: the nodes tagged `highway` = `bus_stop`, `public_transport` = `stop_position` with `bus` = `yes`, or `amenity` =
+    `bus_station`. Each stop is kept as a line of one point.
   - `rail`: ways tagged `railway` = `rail`, `light_rail`, `subway`, `tram`, `narrow_gauge`, `monorail` or `funicular`, without
     `service` = `yard`, `siding`, `spur` or `crossover` and without `usage` = `industrial`, `military` or `test`.
   - `bus`: the ways that are members of relations tagged `route` = `bus`, `trolleybus` or `coach`.
@@ -96,9 +139,17 @@ follows the owner's rule for place names: "Public OpenStreetMap services are fin
   way(r)(S,W,N,E);
   out skel geom(S,W,N,E) qt;
   ```
-- **Only what is needed is fetched.** A move asks for the tiles within 150 m of its samples, and only when the answer could change its
-  mode: rail tiles for a drive move of 1 km or more, for a flight that looks like ground travel, and for a walk or cycle move with a
-  tunnel-length hop; bus tiles only for a drive move of 20 km or more that is not a train. When a tile arrives, the stretch of time of
+  ```
+  [out:json][timeout:90];
+  (node["highway"="bus_stop"](S,W,N,E);
+   node["public_transport"="stop_position"]["bus"="yes"](S,W,N,E);
+   node["amenity"="bus_station"](S,W,N,E););
+  out skel qt;
+  ```
+- **Only what is needed is fetched.** A move asks for tiles only when the answer could change a mode: rail tiles (within 150 m of its
+  samples) for a move with at least 1 km travelled faster than a walk, and for a flight that looks like ground travel; bus-stop tiles
+  (within 75 m of the two ends) for each leg on wheels, once the railways are known; bus-route tiles (within 150 m of the leg's samples)
+  for a leg whose ends are both at a stop, or one of 20 km or more whose stops are not known. When a tile arrives, the stretch of time of
   the moves that asked for it is rebuilt, so their modes follow without a full rebuild.
 - **Politeness.** One request at a time, at least `Transit__MinInterval` (10 s) apart, with a `User-Agent` that names the operator
   (`Transit__UserAgent`, else `Nominatim__UserAgent`). A refusal (406, 429) or a failure (5xx, a timeout) backs the tile off (2ⁿ minutes,
@@ -158,12 +209,12 @@ New `Detection__*` settings (changing any of them rebuilds the whole timeline, a
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `Detection__TransitNearMeters` | `30` | A point this close to a railway or bus route is on it (widened to the point's accuracy, up to 75 m). |
-| `Detection__TransitMinShare` | `0.8` | The share of a move's path that must be on a railway (or bus route) for it to be a train (or bus). |
+| `Detection__TransitMinShare` | `0.8` | The share of a "flight" that must be on a railway for it to be a train, and of a long leg on wheels on a bus route while its stops are not known. |
 | `Detection__TrainMinDistanceKm` | `1` | A train ride covers at least this much railway. |
 | `Detection__TrainMaxKmh` | `350` | A "flight" whose hops are mostly slower than this, and that follows a railway, is a train. |
 | `Detection__TunnelMinMeters` | `500` | A hop at least this long between two points near a railway counts as a ride through a tunnel. |
 | `Detection__TunnelEndMeters` | `150` | How close to a railway both ends of a tunnel hop must be. |
-| `Detection__BusMaxKm` | `20` | A motorised move shorter than this that is not a train is a bus. |
+| `Detection__BusMaxKm` | `20` | While its bus stops are not known, a leg on wheels shorter than this that is not a cycle is a bus. |
 
 New `Transit__*` settings (changing them rebuilds nothing):
 
@@ -176,7 +227,10 @@ New `Transit__*` settings (changing them rebuilds nothing):
 
 ## 8. Later
 
-- Splitting a move where the mode changes (walk, train, walk).
+- A trained model in place of the hand-set rules of §2 and §2.3, once the owner has corrected a few hundred legs, buses and cycles
+  among them (`mode_edit` holds the labels).
+- Railway stations, to tell a car beside a railway from a train (not needed on the owner's history: no such case was found).
+- Timetables (Entur), to name the line a ride was on.
 - Ferries, and boats in general.
 - Per-mode figures in trips and periods ("3 h by train").
 - Refreshing cached tiles.

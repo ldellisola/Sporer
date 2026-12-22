@@ -18,7 +18,7 @@ public sealed class OverpassUnavailableException(string message, HttpStatusCode?
 }
 
 /// <summary>
-/// Fetches the railway or bus-route lines of one tile from the Overpass API (transit spec section 3), with the exact queries of the spec, sent
+/// Fetches the railway lines, the bus-route lines or the bus stops of one tile from the Overpass API (transit spec section 3), with the exact queries of the spec, sent
 /// as a form (<c>data=</c>) in a <c>POST</c>, as Overpass prefers. It keeps only the geometry of what comes back. It does no rate limiting,
 /// no retrying and no caching: that is <see cref="TransitFetcher"/>'s job. The <see cref="HttpClient"/> carries the configured
 /// <c>User-Agent</c>, a timeout and a limit on the size of an answer.
@@ -54,7 +54,7 @@ public sealed class OverpassClient(HttpClient http, TransitOptions options)
             throw new OverpassUnavailableException("Overpass did not answer in time", inner: ex); // the HttpClient timeout
         }
 
-        return Parse(body);
+        return Parse(body, nodes: tile.Kind == TransitKind.BusStop);
     }
 
     /// <summary>
@@ -80,17 +80,26 @@ public sealed class OverpassClient(HttpClient http, TransitOptions options)
                  way(r)({box});
                  out skel geom({box}) qt;
                  """,
+            TransitKind.BusStop =>
+                $"""
+                 [out:json][timeout:90];
+                 (node["highway"="bus_stop"]({box});
+                  node["public_transport"="stop_position"]["bus"="yes"]({box});
+                  node["amenity"="bus_station"]({box}););
+                 out skel qt;
+                 """,
             _ => throw new ArgumentOutOfRangeException(nameof(tile), tile, "Unknown kind of tile."),
         };
     }
 
     /// <summary>
-    /// The lines in an Overpass JSON answer: one per element with a <c>geometry</c>, its points in order. A point Overpass leaves out (it
+    /// The lines in an Overpass JSON answer: one per element with a <c>geometry</c>, its points in order; or, with <paramref name="nodes"/>
+    /// (the bus stops), one of a single point per element that has a position of its own, and nothing else. A point Overpass leaves out (it
     /// writes <c>null</c> for one outside the box) or that is not a position ends the line, and the points after it start another. Throws
     /// <see cref="OverpassUnavailableException"/> when <paramref name="json"/> is not a JSON object with an <c>elements</c> list, or when its
     /// <c>remark</c> says the query failed on the server.
     /// </summary>
-    public static IReadOnlyList<IReadOnlyList<GeoPoint>> Parse(ReadOnlyMemory<byte> json)
+    public static IReadOnlyList<IReadOnlyList<GeoPoint>> Parse(ReadOnlyMemory<byte> json, bool nodes = false)
     {
         JsonDocument document;
         try
@@ -119,8 +128,18 @@ public sealed class OverpassClient(HttpClient http, TransitOptions options)
             var lines = new List<IReadOnlyList<GeoPoint>>();
             foreach (var element in elements.EnumerateArray())
             {
-                if (element.ValueKind != JsonValueKind.Object
-                    || !element.TryGetProperty("geometry", out var geometry) || geometry.ValueKind != JsonValueKind.Array)
+                if (element.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                // A node (a bus stop) has no geometry, only its own position: a line of one point.
+                if (nodes)
+                {
+                    if (Position(element) is { } node)
+                        lines.Add([node]);
+                    continue;
+                }
+
+                if (!element.TryGetProperty("geometry", out var geometry) || geometry.ValueKind != JsonValueKind.Array)
                     continue;
 
                 var line = new List<GeoPoint>();

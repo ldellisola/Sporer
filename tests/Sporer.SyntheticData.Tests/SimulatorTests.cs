@@ -151,19 +151,18 @@ public class SimulatorTests
 
         var segments = Segmenter.Split(PointCleaner.Clean(points, options), options);
 
-        // The synthetic world has no railways and no bus routes: every tile is cached and empty. Drives shorter than 20 km are
-        // then buses, and the longer ones (to and from the airport) stay drives; no move can be a train.
+        // The synthetic world has no railways, no bus routes and no bus stops: every tile is cached and empty. No move can be a train
+        // or a bus, and a ride is a cycle or a drive by its speed.
         var moves = segments.OfType<MoveSegment>().ToList();
         var results = moves.Select(m => TransitClassifier.Classify(m, options, NoLines.Instance)).ToList();
-        var modes = results.Select(r => r.Mode).ToHashSet();
+        var modes = results.SelectMany(r => r.Legs).Select(l => l.Mode).ToHashSet();
         Assert.Contains(TravelMode.Walk, modes);
         Assert.Contains(TravelMode.Cycle, modes);
-        Assert.Contains(TravelMode.Bus, modes);
         Assert.Contains(TravelMode.Drive, modes);
         Assert.Contains(TravelMode.Flight, modes);
         Assert.DoesNotContain(TravelMode.Train, modes);
+        Assert.DoesNotContain(TravelMode.Bus, modes);
         Assert.All(results, r => Assert.Empty(r.Missing));
-        Assert.Equal(moves.Select(m => ModeClassifier.Classify(m, options)), results.Select(r => r.BaseMode));
         Assert.Equal(6, moves.Count(m => m.IsFlight)); // out and back, three times
         Assert.True(segments.OfType<StaySegment>().Count() > 300);
         Assert.NotEmpty(segments.OfType<GapSegment>()); // the phone is off while the person is on the move

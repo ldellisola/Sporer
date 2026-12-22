@@ -379,13 +379,42 @@ public class MigrationTests(DatabaseFixture db)
     }
 
     [Fact]
+    public async Task Migration_0008_lets_a_tile_hold_bus_stops_on_a_database_that_has_tiles()
+    {
+        var cs = await db.CreateDatabaseAsync(Ct);
+        await using (var first = new ApiFactory(cs))
+            _ = first.Services;
+        const string check = "CHECK ((kind = ANY (ARRAY['rail'::text, 'bus'::text, 'busstop'::text])))";
+        Assert.Contains(("transit_tile_kind_check", check), await Constraints(cs, "transit_tile"));
+
+        // Take 0008 back out, as it is on a database that has not seen it yet and has tiles, and let the app apply it.
+        await Sql.ExecAsync(cs,
+            """
+            alter table transit_tile drop constraint transit_tile_kind_check;
+            alter table transit_tile add constraint transit_tile_kind_check check (kind in ('rail','bus'));
+            insert into transit_tile (kind, lat_index, lon_index, state, lines, line_count, fetched_at)
+            values ('rail', 599, 107, 'done', '\x0100000000'::bytea, 0, '2026-01-02T00:00:00Z'), ('bus', 599, 107, 'done', '\x0100000000'::bytea, 0, '2026-01-02T00:00:00Z');
+            """, ct: Ct);
+        Assert.Equal(1, await Sql.ScalarAsync<int>(cs, "delete from schemaversions where scriptname like '%0008_bus_stops.sql' returning 1", ct: Ct));
+        await using var api = new ApiFactory(cs);
+        _ = api.Services;
+
+        Assert.Contains(("transit_tile_kind_check", check), await Constraints(cs, "transit_tile"));
+        Assert.Equal(2, await Sql.ScalarAsync<long>(cs, "select count(*) from transit_tile where state = 'done'", ct: Ct)); // the tiles are kept
+        await Sql.ExecAsync(cs, "insert into transit_tile (kind, lat_index, lon_index) values ('busstop', 599, 107)", ct: Ct);
+        var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+            Sql.ExecAsync(cs, "insert into transit_tile (kind, lat_index, lon_index) values ('station', 599, 107)", ct: Ct));
+        Assert.Equal("transit_tile_kind_check", refused.ConstraintName);
+    }
+
+    [Fact]
     public async Task Second_startup_does_not_run_migrations_again()
     {
         var cs = await db.CreateDatabaseAsync(Ct);
         await using (var first = new ApiFactory(cs))
             _ = first.Services;
         var applied = await Sql.ScalarAsync<int>(cs, "select count(*) from schemaversions", ct: Ct);
-        Assert.Equal(7, applied);
+        Assert.Equal(8, applied);
 
         await using var second = new ApiFactory(cs);
         _ = second.Services;
@@ -426,6 +455,7 @@ public class MigrationTests(DatabaseFixture db)
             insert into mode_edit (from_utc, to_utc, mode) values ('2026-01-01T09:00:00Z', '2026-01-01T09:30:00Z', 'train');
             insert into transit_tile (kind, lat_index, lon_index, state, lines, line_count, fetched_at)
             values ('rail', 591, 101, 'done', '\x0100000000'::bytea, 0, '2026-01-02T00:00:00Z');
+            insert into transit_tile (kind, lat_index, lon_index) values ('busstop', 591, 101);
             """, new { placeId }, Ct);
         var tables = new[]
         {
@@ -446,7 +476,7 @@ public class MigrationTests(DatabaseFixture db)
         await using var second = new ApiFactory(cs);
         _ = second.Services; // does not throw
 
-        Assert.Equal(7, await Sql.ScalarAsync<int>(cs, "select count(*) from schemaversions", ct: Ct));
+        Assert.Equal(8, await Sql.ScalarAsync<int>(cs, "select count(*) from schemaversions", ct: Ct));
         foreach (var table in tables)
         {
             Assert.Equal(columns[table], await Columns(cs, table));

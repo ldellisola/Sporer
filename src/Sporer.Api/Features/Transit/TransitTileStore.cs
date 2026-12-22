@@ -166,7 +166,7 @@ public sealed class TransitTileStore(NpgsqlDataSource dataSource, ProcessingQueu
             select kind as Kind, lat_index as LatIndex, lon_index as LonIndex, attempts as Attempts
             from transit_tile
             where state in ('pending', 'failed') and (next_attempt_at is null or next_attempt_at <= @Now)
-            order by waiting_to desc nulls last, case kind when 'rail' then 0 else 1 end, lat_index, lon_index
+            order by waiting_to desc nulls last, case kind when 'rail' then 0 when 'busstop' then 1 else 2 end, lat_index, lon_index
             limit 1
             """,
             new { Now = AsUtc(nowUtc) }, cancellationToken: ct));
@@ -286,11 +286,12 @@ public sealed class TransitTileStore(NpgsqlDataSource dataSource, ProcessingQueu
             """,
             Key(tile), cancellationToken: ct));
 
-    /// <summary><c>rail</c> or <c>bus</c>, as <c>transit_tile.kind</c> holds it.</summary>
+    /// <summary><c>rail</c>, <c>bus</c> or <c>busstop</c>, as <c>transit_tile.kind</c> holds it.</summary>
     public static string KindName(TransitKind kind) => kind switch
     {
         TransitKind.Rail => "rail",
         TransitKind.Bus => "bus",
+        TransitKind.BusStop => "busstop",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown kind of tile."),
     };
 
@@ -298,6 +299,7 @@ public sealed class TransitTileStore(NpgsqlDataSource dataSource, ProcessingQueu
     {
         "rail" => TransitKind.Rail,
         "bus" => TransitKind.Bus,
+        "busstop" => TransitKind.BusStop,
         _ => throw new InvalidOperationException($"transit_tile has the unknown kind '{name}'."),
     };
 

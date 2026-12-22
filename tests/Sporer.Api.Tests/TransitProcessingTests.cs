@@ -125,17 +125,150 @@ public class TransitProcessingTests(DatabaseFixture db)
     }
 
     [Fact]
-    public async Task A_drive_beside_no_railway_is_a_bus_when_it_is_short()
+    public async Task A_ride_beside_no_railway_is_a_bus_until_its_bus_stops_are_known_and_a_drive_when_it_is_at_none()
     {
         await using var h = await StartAsync();
         var map = new TransitMap().Rail(TransitMap.Along(Station, Downtown, northMeters: 500)); // a railway, but 500 m away
         await TransitSeeder.SeedAsync(h.Cs, map, TransitKind.Rail, Station, Downtown);
         await PointSeeder.InsertAsync(h.Cs, Ride(Station, Downtown), Ct);
 
+        // The railways are known and none is near: a short ride is taken for a bus, and the bus stops around its two ends are asked for.
         await h.Processor.ReprocessAsync(T(0), T(0, 0, 1), Ct);
 
-        Assert.Equal("bus", Assert.Single(await MovesAsync(h.Cs)).Mode);
-        Assert.All(await TransitSeeder.TilesAsync(h.Cs), t => Assert.Equal("done", t.State)); // a short drive needs no bus routes
+        var before = Assert.Single(await MovesAsync(h.Cs));
+        Assert.Equal("bus", before.Mode);
+        var waiting = Assert.Single(await TransitSeeder.TilesAsync(h.Cs), t => t.State == "pending");
+        Assert.Equal(("busstop", 599, 107), (waiting.Kind, waiting.LatIndex, waiting.LonIndex));
+        Assert.Equal((before.StartUtc, before.EndUtc), (waiting.WaitingFrom, waiting.WaitingTo));
+        Assert.Equal(0, h.Overpass.Calls);
+
+        // The tile arrives with no stop in it: the ride goes from no stop to no stop, and is a drive. No bus route was needed to say so.
+        h.Overpass.ReplyJson("""{"version":0.6,"elements":[]}""");
+        Assert.True(await h.Fetcher.RunOnceAsync(Ct));
+        await h.SettleVersionAsync();
+        Assert.True(await h.Worker.RunOnceAsync(Ct));
+
+        var after = Assert.Single(await MovesAsync(h.Cs));
+        Assert.Equal("drive", after.Mode);
+        Assert.Equal((before.StartUtc, before.EndUtc, before.DistanceM), (after.StartUtc, after.EndUtc, after.DistanceM));
+        Assert.All(await TransitSeeder.TilesAsync(h.Cs), t => Assert.Equal("done", t.State));
+        Assert.DoesNotContain(await TransitSeeder.TilesAsync(h.Cs), t => t.Kind == "bus");
+        Assert.Contains("bus_stop", Assert.Single(h.Overpass.Requests).Query);
+    }
+
+    [Theory]
+    // from a stop to a stop along a bus route: a bus
+    [InlineData(true, true, true, "bus", "")]
+    // the stops are there but no route runs between them: a drive
+    [InlineData(true, false, true, "drive", "")]
+    // the routes are not cached yet: a short ride between two stops is a bus meanwhile, and they are asked for
+    [InlineData(true, false, false, "bus", "bus")]
+    // a route but no stops: a drive, and the routes are never asked for
+    [InlineData(false, true, false, "drive", "")]
+    public async Task A_ride_is_a_bus_from_a_bus_stop_to_a_bus_stop_along_a_bus_route(bool stops, bool route, bool routesCached, string mode, string waiting)
+    {
+        await using var h = await StartAsync();
+        var map = new TransitMap();
+        if (stops)
+            map.Stop(Station).Stop(Downtown); // the stays are at the stops: the ride itself starts some way down the road (the stay's radius)
+        if (route)
+            map.Bus(TransitMap.Along(Station, Downtown, northMeters: 10));
+        await TransitSeeder.SeedAsync(h.Cs, map, TransitKind.Rail, Station, Downtown);
+        await TransitSeeder.SeedAsync(h.Cs, map, TransitKind.BusStop, Station, Downtown);
+        if (routesCached)
+            await TransitSeeder.SeedAsync(h.Cs, map, TransitKind.Bus, Station, Downtown);
+        await PointSeeder.InsertAsync(h.Cs, Ride(Station, Downtown, kmh: 35), Ct);
+
+        await h.Processor.ReprocessAsync(T(0), T(0, 0, 1), Ct);
+
+        Assert.Equal(mode, Assert.Single(await MovesAsync(h.Cs)).Mode);
+        var asked = (await TransitSeeder.TilesAsync(h.Cs)).Where(t => t.State == "pending").Select(t => t.Kind).Distinct().Order();
+        Assert.Equal(waiting, string.Join(",", asked));
+    }
+
+    /// <summary>
+    /// Half an hour at home, 400 m on foot to the station, the metro to the stop downtown, 300 m on foot, and half an hour there: one move
+    /// to the segmenter (nobody stood still for five minutes). The railway runs from the station to the stop.
+    /// </summary>
+    private static (List<TrackPoint> Track, TransitMap Map, GeoPoint Home, GeoPoint Work) DoorToDoor()
+    {
+        var home = Geo.Offset(Station, -400, 0);
+        var work = Geo.Offset(Downtown, 300, 0);
+        var track = new TrackBuilder(T(8), home)
+            .Stay(TimeSpan.FromMinutes(30), Every2min)
+            .WithMotion("walking").Travel(Station, 5, Every10s)
+            .WithMotion("driving").Travel(Downtown, 50, Every10s)
+            .WithMotion("walking").Travel(work, 5, Every10s)
+            .WithMotion().Stay(TimeSpan.FromMinutes(30), Every2min)
+            .Build();
+        return (track, new TransitMap().Rail(TransitMap.Along(Station, Downtown, northMeters: 10)), home, work);
+    }
+
+    [Fact]
+    public async Task A_walk_to_the_metro_the_ride_and_the_walk_from_it_are_stored_as_three_moves()
+    {
+        await using var h = await StartAsync();
+        var (track, map, home, work) = DoorToDoor();
+        await TransitSeeder.SeedAsync(h.Cs, map, TransitKind.Rail, home, work);
+        await PointSeeder.InsertAsync(h.Cs, track, Ct);
+
+        await h.Processor.ReprocessAsync(T(0), T(0, 0, 1), Ct);
+
+        Assert.Equal(["stay", "move", "move", "move", "stay"], await KindsAsync(h.Cs));
+        var moves = await MovesAsync(h.Cs);
+        Assert.Equal(["walk", "train", "walk"], moves.Select(m => m.Mode));
+        Assert.All(moves, m => Assert.False(m.ModeEdited));
+        Assert.Equal(moves[0].EndUtc, moves[1].StartUtc); // each starts where the one before it ends
+        Assert.Equal(moves[1].EndUtc, moves[2].StartUtc);
+
+        // The train goes from the station to the stop, and is measured and drawn along its own points only.
+        Assert.InRange(moves[1].DistanceM!.Value, 3_990, 4_010);
+        var line = Coordinates(moves[1].GeometryDetail);
+        Assert.InRange(Geo.DistanceMeters(new GeoPoint(line[0][1], line[0][0]), Station), 0, 1);
+        Assert.InRange(Geo.DistanceMeters(new GeoPoint(line[^1][1], line[^1][0]), Downtown), 0, 1);
+        Assert.InRange(moves[0].DistanceM!.Value, 250, 400); // the first steps of the walk are still the stay at home
+        Assert.Equal(track.Count(p => p.TimeUtc >= moves[1].StartUtc && p.TimeUtc <= moves[1].EndUtc), moves[1].PointCount);
+        Assert.DoesNotContain(await TransitSeeder.TilesAsync(h.Cs), t => t.State != "done"); // a train and two walks need no bus stops
+    }
+
+    [Fact]
+    public async Task The_owners_mode_goes_to_the_legs_it_covers_and_one_set_on_the_whole_journey_keeps_it_one_move()
+    {
+        await using var h = await StartAsync();
+        var (track, map, home, work) = DoorToDoor();
+        await TransitSeeder.SeedAsync(h.Cs, map, TransitKind.Rail, home, work);
+        await PointSeeder.InsertAsync(h.Cs, track, Ct);
+        await h.Processor.ReprocessAsync(T(0), T(0, 0, 1), Ct);
+        var legs = await MovesAsync(h.Cs);
+
+        // A mode set on the journey when it was still one move (before it was cut into legs): all of it keeps that mode, as one move.
+        await Sql.ExecAsync(h.Cs, "insert into mode_edit (from_utc, to_utc, mode) values (@from, @to, 'train')",
+            new { from = legs[0].StartUtc, to = legs[2].EndUtc }, Ct);
+        await h.Processor.ReprocessAsync(T(0), T(0, 0, 1), Ct);
+
+        var whole = Assert.Single(await MovesAsync(h.Cs));
+        Assert.Equal(("train", true, legs[0].StartUtc, legs[2].EndUtc), (whole.Mode, whole.ModeEdited, whole.StartUtc, whole.EndUtc));
+        Assert.Equal(legs.Sum(l => l.DistanceM!.Value), whole.DistanceM!.Value, 3);
+        Assert.Equal(legs.Sum(l => l.PointCount) - 2, whole.PointCount); // the two points between the legs, once each
+
+        // A mode set on the ride alone: the walks either side of it stay walks.
+        await Sql.ExecAsync(h.Cs, "delete from mode_edit", ct: Ct);
+        await Sql.ExecAsync(h.Cs, "insert into mode_edit (from_utc, to_utc, mode) values (@from, @to, 'bus')",
+            new { from = legs[1].StartUtc, to = legs[1].EndUtc }, Ct);
+        await h.Processor.ReprocessAsync(T(0), T(0, 0, 1), Ct);
+
+        var after = await MovesAsync(h.Cs);
+        Assert.Equal([("walk", false), ("bus", true), ("walk", false)], after.Select(m => (m.Mode!, m.ModeEdited)));
+        Assert.Equal(legs.Select(l => (l.StartUtc, l.EndUtc)), after.Select(m => (m.StartUtc, m.EndUtc)));
+
+        // And one set on a walk that makes it what the ride next to it is joins the two.
+        await Sql.ExecAsync(h.Cs, "insert into mode_edit (from_utc, to_utc, mode) values (@from, @to, 'bus')",
+            new { from = legs[0].StartUtc, to = legs[0].EndUtc }, Ct);
+        await h.Processor.ReprocessAsync(T(0), T(0, 0, 1), Ct);
+
+        var joined = await MovesAsync(h.Cs);
+        Assert.Equal([("bus", true), ("walk", false)], joined.Select(m => (m.Mode!, m.ModeEdited)));
+        Assert.Equal((legs[0].StartUtc, legs[1].EndUtc), (joined[0].StartUtc, joined[0].EndUtc));
     }
 
     [Fact]
@@ -295,14 +428,17 @@ public class TransitProcessingTests(DatabaseFixture db)
     }
 
     [Theory]
-    // railways known and none near: a long drive is a bus on a bus route, and a drive otherwise
-    [InlineData(true, true, true, "bus", "")]
-    [InlineData(true, true, false, "drive", "")]
-    // the bus routes are not cached yet: a drive, until they are
-    [InlineData(true, false, false, "drive", "bus")]
-    // nothing cached: the bus routes are asked for only once the railways are known not to make it a train
-    [InlineData(false, false, false, "drive", "rail")]
-    public async Task A_long_drive_is_a_bus_only_along_a_bus_route(bool railCached, bool busCached, bool busRoute, string mode, string waiting)
+    // railways known and none near, the bus stops not cached yet: a long ride is a bus on a bus route, and a drive otherwise
+    [InlineData(true, false, true, true, "bus", "busstop")]
+    [InlineData(true, false, true, false, "drive", "busstop")]
+    // neither the stops nor the routes are cached: a drive, until they are
+    [InlineData(true, false, false, false, "drive", "bus,busstop")]
+    // the stops are known and the ride is at none: a drive even along a bus route, whose tiles are not looked at
+    [InlineData(true, true, true, true, "drive", "")]
+    // nothing cached: the stops and routes are asked for only once the railways are known not to make it a train
+    [InlineData(false, false, false, false, "drive", "rail")]
+    public async Task A_long_ride_whose_bus_stops_are_not_known_is_a_bus_only_along_a_bus_route(
+        bool railCached, bool stopsCached, bool busCached, bool busRoute, string mode, string waiting)
     {
         await using var h = await StartAsync();
         var far = Geo.Offset(Station, 0, 25_000); // 25 km east: longer than Detection:BusMaxKm
@@ -311,6 +447,8 @@ public class TransitProcessingTests(DatabaseFixture db)
             map.Bus(TransitMap.Along(Station, far));
         if (railCached)
             await TransitSeeder.SeedAsync(h.Cs, map, TransitKind.Rail, Station, far);
+        if (stopsCached)
+            await TransitSeeder.SeedAsync(h.Cs, map, TransitKind.BusStop, Station, far);
         if (busCached)
             await TransitSeeder.SeedAsync(h.Cs, map, TransitKind.Bus, Station, far);
         await PointSeeder.InsertAsync(h.Cs, Ride(Station, far, kmh: 80), Ct);
@@ -318,7 +456,7 @@ public class TransitProcessingTests(DatabaseFixture db)
         await h.Processor.ReprocessAsync(T(0), T(0, 0, 1), Ct);
 
         Assert.Equal(mode, Assert.Single(await MovesAsync(h.Cs)).Mode);
-        var asked = (await TransitSeeder.TilesAsync(h.Cs)).Where(t => t.State == "pending").Select(t => t.Kind).Distinct();
+        var asked = (await TransitSeeder.TilesAsync(h.Cs)).Where(t => t.State == "pending").Select(t => t.Kind).Distinct().Order();
         Assert.Equal(waiting, string.Join(",", asked));
     }
 

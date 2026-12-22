@@ -1,8 +1,8 @@
 namespace Sporer.Timeline;
 
 /// <summary>
-/// The two kinds of line a move is matched against (transit spec section 3). Stored and sent as the member's name in lower
-/// case: <c>rail</c>, <c>bus</c>.
+/// The kinds of thing a move is matched against (transit spec section 3): two kinds of line, and the bus stops. Stored as
+/// <c>rail</c>, <c>bus</c> and <c>busstop</c>.
 /// </summary>
 public enum TransitKind
 {
@@ -11,6 +11,9 @@ public enum TransitKind
 
     /// <summary>The ways that bus, trolleybus and coach routes run on.</summary>
     Bus,
+
+    /// <summary>Where buses stop: each stop is a line of one point.</summary>
+    BusStop,
 }
 
 /// <summary>

@@ -150,6 +150,33 @@ public class OverpassClientTests(DatabaseFixture db)
     }
 
     [Fact]
+    public async Task The_bus_stops_of_a_tile_are_its_nodes_each_a_line_of_one_point()
+    {
+        var overpass = new FakeOverpass();
+        overpass.ReplyJson(
+            """
+            {"version":0.6,"elements":[
+              {"type":"node","id":1,"lat":59.95,"lon":10.71},
+              {"type":"node","id":2,"lat":59.951,"lon":10.72,"tags":{"highway":"bus_stop"}},
+              {"type":"node","id":3,"lat":91,"lon":10.72},
+              {"type":"node","id":4,"lon":10.72},
+              {"type":"way","id":5,"geometry":[{"lat":59.952,"lon":10.73},{"lat":59.953,"lon":10.74}]},
+              7
+            ]}
+            """);
+        var tile = new TransitTile(TransitKind.BusStop, 599, 107);
+
+        var stops = await ClientFor(overpass).FetchAsync(tile, Ct);
+
+        Assert.Equal(new IReadOnlyList<GeoPoint>[] { [new GeoPoint(59.95, 10.71)], [new GeoPoint(59.951, 10.72)] }, stops);
+        var query = OverpassClient.Query(tile);
+        Assert.Contains("""node["highway"="bus_stop"](59.9,10.7,60.0,10.8);""", query);
+        Assert.Contains("""node["public_transport"="stop_position"]["bus"="yes"](59.9,10.7,60.0,10.8);""", query);
+        Assert.Contains("""node["amenity"="bus_station"](59.9,10.7,60.0,10.8);""", query);
+        Assert.EndsWith("out skel qt;", query);
+    }
+
+    [Fact]
     public async Task A_tile_with_no_way_has_no_line()
     {
         var overpass = new FakeOverpass();

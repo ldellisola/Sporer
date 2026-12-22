@@ -26,6 +26,9 @@ public sealed class TransitMap : ITransitLineSource
     /// <summary>Draws a bus route through <paramref name="line"/>.</summary>
     public TransitMap Bus(IReadOnlyList<GeoPoint> line) => Add(TransitKind.Bus, line);
 
+    /// <summary>Puts a bus stop at <paramref name="at"/>.</summary>
+    public TransitMap Stop(GeoPoint at) => Add(TransitKind.BusStop, [at]);
+
     /// <summary>Draws a line of <paramref name="kind"/>, filed in each tile it passes through (each straight step in every tile its box touches).</summary>
     public TransitMap Add(TransitKind kind, IReadOnlyList<GeoPoint> line)
     {

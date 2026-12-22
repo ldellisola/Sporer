@@ -11,8 +11,8 @@ public sealed record StaySegment(DateTime StartUtc, DateTime EndUtc, GeoPoint Ce
     : Segment(StartUtc, EndUtc);
 
 /// <summary>
-/// Travel between two places, along <paramref name="Points"/>. <paramref name="IsFlight"/> marks a flight; the travel
-/// mode of the other moves is classified later.
+/// Travel between two places, along <paramref name="Points"/>. <paramref name="IsFlight"/> marks a flight; the other moves
+/// are cut into legs and given their travel modes later (<see cref="TransitClassifier"/>).
 /// </summary>
 public sealed record MoveSegment(DateTime StartUtc, DateTime EndUtc, IReadOnlyList<TrackPoint> Points, bool IsFlight)
     : Segment(StartUtc, EndUtc);
@@ -23,7 +23,7 @@ public sealed record GapSegment(DateTime StartUtc, DateTime EndUtc, GeoPoint Fro
 
 /// <summary>
 /// How a move was travelled. It is stored and sent as the member's name in lower case (<c>walk</c>, <c>cycle</c>, <c>drive</c>,
-/// <c>flight</c>, <c>bus</c>, <c>train</c>), so a member's name must stay one word. <see cref="ModeClassifier"/> gives only the
-/// first four; <see cref="TransitClassifier"/> turns some of them into a <see cref="Bus"/> or a <see cref="Train"/>.
+/// <c>flight</c>, <c>bus</c>, <c>train</c>), so a member's name must stay one word. <see cref="TransitClassifier"/> gives each leg
+/// of a move one of them.
 /// </summary>
 public enum TravelMode { Walk, Cycle, Drive, Flight, Bus, Train }

@@ -209,7 +209,7 @@ public class TimelineWorkerTests(DatabaseFixture db)
     {
         var version = AlgorithmVersion.Compute(new DetectionOptions());
 
-        Assert.Matches("^3:[0-9a-f]{12}$", version);
+        Assert.Matches("^4:[0-9a-f]{12}$", version);
         Assert.StartsWith($"{AlgorithmVersion.CodeVersion}:", version);
         Assert.Equal(version, AlgorithmVersion.Compute(new DetectionOptions()));
         Assert.NotEqual(version, AlgorithmVersion.Compute(new DetectionOptions { StayRadiusMeters = 150 }));
@@ -219,12 +219,12 @@ public class TimelineWorkerTests(DatabaseFixture db)
     }
 
     [Fact]
-    public void AlgorithmVersion_code_version_is_3()
+    public void AlgorithmVersion_code_version_is_4()
     {
-        // 3 is the code that finds buses and trains and puts the owner's modes over them: a database built by version 2 has none, and is
-        // rebuilt once.
-        Assert.Equal(3, AlgorithmVersion.CodeVersion);
-        Assert.StartsWith("3:", AlgorithmVersion.Compute(new DetectionOptions()));
+        // 4 is the code that cuts a move into legs where the way of travelling changes and tells a bus from a drive by its bus stops: a
+        // database built by version 3 has whole journeys with one mode, and is rebuilt once.
+        Assert.Equal(4, AlgorithmVersion.CodeVersion);
+        Assert.StartsWith("4:", AlgorithmVersion.Compute(new DetectionOptions()));
     }
 
     [Fact]
