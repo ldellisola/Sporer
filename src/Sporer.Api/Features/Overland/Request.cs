@@ -13,7 +13,7 @@ internal sealed record Metadata(
     double Altitude,
     double? Speed,
     [property: JsonPropertyName("device_id")]
-    string DeviceId,
+    string? DeviceId,
     [property: JsonPropertyName("horizontal_accuracy")]
     double? HorizontalAccuracy,
     string[]? Motion

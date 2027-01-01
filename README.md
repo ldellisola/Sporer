@@ -437,6 +437,8 @@ https://sporer.lud.ar/api/overland?token=<OVERLAND_TOKEN>
 using the same value as the server's `OVERLAND_TOKEN`. Overland deletes a batch from the phone only when it gets
 `{"result":"ok"}` back, which is what Sporer answers once the points are stored.
 
+Set a device ID too. It is optional: points without one are stored under the device `unknown`.
+
 ## Traefik and Authentik
 
 Sporer sits behind a Traefik ingress that terminates TLS, and the service is reachable over the VPN only. When
