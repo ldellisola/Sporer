@@ -48,6 +48,22 @@ public class OverlandIngestTests(DatabaseFixture db)
     }
 
     [Fact]
+    public async Task Ingest_stores_points_without_a_device_id_with_the_rest_of_their_batch()
+    {
+        var cs = await db.CreateDatabaseAsync(Ct);
+        await using var api = new ApiFactory(cs);
+
+        var res = await PostAsync(api.CreateClient(), Payload.Many(
+            Payload.Point("2026-10-22T07:00:00Z", 10.75, 59.91, altitude: 12),
+            Payload.Point("2026-10-22T07:01:00Z", 10.75, 59.91, altitude: 12, device: ""),
+            Payload.Point("2026-10-22T07:02:00Z", 10.75, 59.91, altitude: 12, device: "phone")));
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal("unknown,unknown,phone", await Sql.ScalarAsync<string>(
+            cs, "select string_agg(device, ',' order by time) from locationlog", ct: Ct));
+    }
+
+    [Fact]
     public async Task Ingest_is_open_when_no_token_configured()
     {
         var cs = await db.CreateDatabaseAsync(Ct);

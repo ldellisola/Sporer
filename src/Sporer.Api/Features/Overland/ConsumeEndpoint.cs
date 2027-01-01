@@ -16,6 +16,12 @@ internal sealed class ConsumeEndpoint(
     TimeProvider time,
     ILogger<ConsumeEndpoint> logger) : Endpoint<Request, Response>
 {
+    /// <summary>
+    /// The device of a point that names none. Overland's device ID is optional and a point keeps what was set when it was
+    /// recorded, so refusing one would leave the phone sending the same batch forever.
+    /// </summary>
+    private const string UnknownDevice = "unknown";
+
     public override void Configure()
     {
         Post("overland");
@@ -110,7 +116,7 @@ internal sealed class ConsumeEndpoint(
         public required DateTime[] Times { get; init; }
         public required double[] Longitudes { get; init; }
         public required double[] Latitudes { get; init; }
-        public required string?[] Devices { get; init; }
+        public required string[] Devices { get; init; }
         public required double?[] Speeds { get; init; }
         public required double[] Altitudes { get; init; }
         public required double?[] Accuracies { get; init; }
@@ -139,7 +145,7 @@ internal sealed class ConsumeEndpoint(
                 Times = [.. locations.Select(l => l.Properties.Timestamp.ToUniversalTime())],
                 Longitudes = [.. locations.Select(l => l.Geometry.Coordinates[0])],
                 Latitudes = [.. locations.Select(l => l.Geometry.Coordinates[1])],
-                Devices = [.. locations.Select(l => l.Properties.DeviceId)],
+                Devices = [.. locations.Select(l => string.IsNullOrWhiteSpace(l.Properties.DeviceId) ? UnknownDevice : l.Properties.DeviceId)],
                 Speeds = [.. locations.Select(l => l.Properties.Speed is < 0 ? null : l.Properties.Speed)],
                 Altitudes = [.. locations.Select(l => l.Properties.Altitude)],
                 Accuracies = [.. locations.Select(l => l.Properties.HorizontalAccuracy)],
